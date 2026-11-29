@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>描線曲線公式｜同尺度小樣本</title>
+  <style>
+    :root{color-scheme:light;--paper:#f3f0e8;--sheet:#fffefa;--ink:#272b26;--soft:#636960;--faint:#92968d;--rule:#d8d5cc;--rust:#b94e37;--green:#55715d;--dash:#747a72;--mono:ui-monospace,SFMono-Regular,Menlo,monospace;--serif:Georgia,'Noto Serif TC',serif;--sans:-apple-system,BlinkMacSystemFont,'PingFang TC','Noto Sans TC',sans-serif}
+    *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 80% -10%,#fff 0,transparent 40%),var(--paper);color:var(--ink);font:14px/1.55 var(--sans)}main{max-width:1440px;margin:auto;padding:42px clamp(18px,4vw,58px) 64px}header{display:flex;justify-content:space-between;align-items:end;border-bottom:1px solid var(--ink);padding-bottom:22px;margin-bottom:25px}.eyebrow,.tag,.metric{font:10px var(--mono);letter-spacing:.08em;color:var(--rust)}h1{font:normal clamp(34px,4vw,52px)/1.08 var(--serif);letter-spacing:-.04em;margin:6px 0 7px}header p{margin:0;color:var(--soft);font-size:12px}.stamp{width:62px;height:62px;border:1px solid #bbb7ac;border-radius:50%;display:grid;place-items:center;color:var(--green);font:11px var(--mono);transform:rotate(-8deg)}section{margin-top:31px}.section-title{display:flex;align-items:baseline;gap:12px;margin-bottom:13px}.section-title h2{font:normal 23px var(--serif);margin:0}.section-title span{font:10px var(--mono);color:var(--faint)}.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.card{border:1px solid var(--rule);border-radius:4px;background:rgb(255 254 250/.82);padding:13px 14px 12px}.card h3{margin:0;font-size:12px;font-weight:650}.card p{margin:4px 0 9px;color:var(--soft);font-size:10px}.card svg{width:100%;height:auto;display:block;background:#f7f5ee;border:1px solid #e9e6dc}.figure-meta{display:flex;justify-content:space-between;gap:8px;padding-top:8px;color:var(--faint);font:9px var(--mono)}.curve-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.curve-tile{border-top:1px solid var(--rule);padding-top:10px}.curve-tile h3{font-size:11px;margin:0 0 7px}.curve-tile svg{width:100%;height:95px;background:var(--sheet);border:1px solid #e5e2d9}.formula{color:var(--faint);font:9px var(--mono);padding-top:5px}.paper{fill:var(--sheet);stroke:#d2cfc5;stroke-width:1}.path{fill:none;stroke:var(--dash);stroke-width:1.35;stroke-dasharray:4 3;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}.poly{fill:none;stroke:#69756a;stroke-width:1.35;stroke-dasharray:4 3;stroke-linecap:butt;stroke-linejoin:miter;vector-effect:non-scaling-stroke}.anchor{fill:var(--rust)}.guide{stroke:#e5e1d6;stroke-width:.5;stroke-dasharray:2 3;vector-effect:non-scaling-stroke}.compare{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.compare .card{padding:10px}.compare svg{width:100%;height:300px;display:block;background:#f7f5ee;border:1px solid #e9e6dc}.caption{margin-top:14px;padding:13px 15px;border-left:2px solid var(--green);background:#e9eee7;color:#4d5c50;font-size:11px}.note{max-width:1000px;color:var(--soft);font-size:11px}.foot{margin-top:26px;border-top:1px solid var(--rule);padding-top:12px;color:var(--faint);font-size:10px}.foot code{font-family:var(--mono)}@media(max-width:900px){.cards,.curve-grid{grid-template-columns:1fr}.compare{grid-template-columns:repeat(2,minmax(0,1fr))}.compare svg{height:220px}}@media(max-width:560px){header{align-items:start}.stamp{width:48px;height:48px}.compare{grid-template-columns:1fr}.compare svg{height:200px}}
+  </style>
+</head>
+<body><main>
+  <header><div><div class="eyebrow">CURVE STUDY / 29 NOV 2026</div><h1>公式試樣，先看彎法</h1><p>統一毫米尺度與虛線規格，檢查波高、波距、回彎、接點和簡化折線。</p></div><div class="stamp">MM<br>4 / 3</div></header>
+  <section><div class="section-title"><h2>一、波形參數樣本</h2><span>4 mm 線段 / 3 mm 間隔</span></div><div class="cards">
+    <article class="card"><h3>規則波｜波高 10 mm・波長 100 mm</h3><p>作為基準：波峰、波谷間距固定，左右彎平均。</p><svg id="wave-regular" viewBox="0 0 520 150" role="img" aria-label="規則正弦波樣本"></svg><div class="figure-meta"><span>側向半振幅 A = 10 mm</span><span>λ = 100 mm</span></div></article>
+    <article class="card"><h3>大小交錯｜波距固定，波高改變</h3><p>一大一小連續出現，仍保留圓滑 S 彎。</p><svg id="wave-variable" viewBox="0 0 520 150" role="img" aria-label="大小交錯正弦波樣本"></svg><div class="figure-meta"><span>A = 7 / 10 / 14 mm</span><span>λ = 100 mm</span></div></article>
+    <article class="card"><h3>局部變密｜短波聚集後再放開</h3><p>用局部相位速度調整波距，避免整頁只有固定節拍。</p><svg id="wave-dense" viewBox="0 0 520 150" role="img" aria-label="局部變密波形樣本"></svg><div class="figure-meta"><span>A = 10 mm</span><span>λ = 100 → 58 → 100 mm</span></div></article>
+  </div></section>
+  <section><div class="section-title"><h2>二、基本彎形公式</h2><span>相同局部尺度</span></div><div class="curve-grid">
+    <article class="curve-tile"><h3>二次拋物線彎</h3><svg id="parabola" viewBox="0 0 260 95" role="img" aria-label="拋物線彎樣本"></svg><div class="formula">y = a(x − h)² + v</div></article>
+    <article class="curve-tile"><h3>180° 圓弧回彎</h3><svg id="arc" viewBox="0 0 260 95" role="img" aria-label="圓弧回彎樣本"></svg><div class="formula">x = cx + r cos θ · y = cy + r sin θ</div></article>
+    <article class="curve-tile"><h3>連續 S 彎｜兩段三次 Bézier</h3><svg id="s-curve" viewBox="0 0 260 95" role="img" aria-label="連續 S 彎樣本"></svg><div class="formula">B(t) = Σ C(3,i)(1−t)³⁻ⁱtⁱPi</div></article>
+  </div></section>
+  <section><div class="section-title"><h2>三、同一繞行骨架的算法比較</h2><span>虛線一致・主點一致・方向可比</span></div><div class="compare">
+    <article class="card"><h3>自然三次樣條 → Bézier（採用）</h3><p>穿過主要錨點；內部接點保持切線與曲率連續。</p><svg id="current-rounded" viewBox="0 0 250 350" role="img" aria-label="自然三次樣條曲線"></svg><div class="figure-meta"><span id="current-length">弧長計算中</span></div></article>
+    <article class="card"><h3>穿點三次 Hermite（對照）</h3><p>穿過主點，切線由相鄰方向共同決定；需另檢查曲率跳變。</p><svg id="hermite" viewBox="0 0 250 350" role="img" aria-label="Hermite 插值曲線"></svg><div class="figure-meta"><span id="hermite-length">弧長計算中</span></div></article>
+    <article class="card"><h3>三次均勻 B-spline</h3><p>內節點 C2 平順；控制點附近會被平均，不逐點穿過。</p><svg id="bspline" viewBox="0 0 250 350" role="img" aria-label="B-spline 曲線"></svg><div class="figure-meta"><span id="bspline-length">弧長計算中</span></div></article>
+    <article class="card"><h3>配對簡化折線</h3><p>只保留主轉向與回彎，所有尖角都是精確頂點。</p><svg id="paired-polyline" viewBox="0 0 250 350" role="img" aria-label="簡化折線"></svg><div class="figure-meta"><span id="poly-length">原始頂點 / 簡化頂點</span></div></article>
+  </div><div class="caption">採用自然三次樣條作為曲線骨架，再在合適的長路段插入端點歸零的小 S 彎。它能通過共同主要錨點，並在內部接點維持曲率連續；轉成三次 Bézier 後可讓 Unity 直接讀控制點，或使用同一份定稿取樣座標。B-spline 平順但會偏離主點，Hermite 雖穿點但接點曲率仍需額外限制。</div><p class="note">本頁的固定骨架只用來比較算法外觀；它不是正式工作台的無自交驗收圖。整頁安全性以工作台輸出的實際路徑分析為準。</p></section>
+  <section><div class="section-title"><h2>四、初步方案</h2><span>進入整合前先鎖定資料模型</span></div><p class="note">以 16 方位產生一條主要繞行骨架，再從同一骨架分出曲線與折線。曲線保留主要錨點，在其間用有明確控制點的三次 Bézier 加入大小、疏密變化的短 S 彎；各接點共用切線並限制曲率跳動。折線鎖住主要轉向，合併次要小折角。這樣便於把 mm 控制點、Bezier 段、弧長取樣及簡化後轉角一併交給 Unity。B-spline 用於整體平順比較；若保留主點的穿點方案更符合配對條件，則採穿點樣條為骨架，曲線段仍轉存成三次 Bézier。</p><p class="note">樣本圖是公式初選，不是 VR 校準結果。最終仍須用匯出的 PDF 與 Unity 場景核對實際尺寸、虛線相位、控制器追蹤和 HTC VIVE Pro 的可描繪範圍。</p></section>
+  <div class="foot">樣本只作同尺度公式比較。虛線以中心線長度量測，所有標示尺寸單位為 mm。曲線近似採密集取樣，並非將控制點連成折線。</div>
+</main>
+<script>
+(() => {
+  const NS = 'http://www.w3.org/2000/svg';
+  const add = (svg, tag, attrs) => { const el = document.createElementNS(NS, tag); for (const [k,v] of Object.entries(attrs)) el.setAttribute(k, v); svg.append(el); return el; };
+  const setup = (id, viewBox, grid=true) => { const s=document.getElementById(id); s.setAttribute('viewBox',viewBox); add(s,'rect',{x:0,y:0,width:viewBox.split(' ')[2],height:viewBox.split(' ')[3],class:'paper'}); if(grid) for(let x=20;x<250;x+=40)add(s,'path',{d:`M${x} 0V350`,class:'guide'}); return s; };
+  const draw = (svg, pts, css='path', close=false) => add(svg,'polyline',{points:pts.map(p=>p.map(n=>n.toFixed(2)).join(',')).join(' '),class:css,fill:close?'#55715d':'none'});
+  const sample = (fn,a,b,n=280) => Array.from({length:n+1},(_,i)=>fn(a+(b-a)*i/n));
+  const length = pts => pts.slice(1).reduce((s,p,i)=>s+Math.hypot(p[0]-pts[i][0],p[1]-pts[i][1]),0);
+  function wave(id, y0, Afn, phaseFn){const s=document.getElementById(id);add(s,'rect',{x:0,y:0,width:520,height:150,class:'paper'});for(let x=20;x<520;x+=50)add(s,'path',{d:`M${x} 0V150`,class:'guide'});add(s,'path',{d:`M10 ${y0}H510`,class:'guide'});const pts=sample(x=>[x,y0+Afn(x)*Math.sin(phaseFn(x))],12,508,600);draw(s,pts);}
+  wave('wave-regular',75,()=>10,x=>2*Math.PI*(x-12)/100);
+  wave('wave-variable',75,x=>[7,10,14,8,13,7][Math.floor((x-12)/100)%6],x=>2*Math.PI*(x-12)/100);
+  wave('wave-dense',75,()=>10,x=>{const z=(x-12)/496;let phase=0,dx=0.5;for(let q=12;q<x;q+=dx){const zz=(q-12)/496;const lambda=zz<.35?100:zz<.68?58:100;phase+=2*Math.PI*dx/lambda;}return phase;});
+  const p=setup('parabola','0 0 260 95',false);draw(p,sample(t=>[25+210*t,18+0.012*(25+210*t-130)**2],0,1));
+  const a=setup('arc','0 0 260 95',false);draw(a,sample(t=>{const th=Math.PI+Math.PI*t;return [130+39*Math.cos(th),45+39*Math.sin(th)];},0,1));
+  const ssvg=setup('s-curve','0 0 260 95',false);const c1=[[20,66],[50,66],[55,14],[130,14]],c2=[[130,14],[205,14],[210,66],[240,66]];function bez(c,t){const u=1-t;return [u**3*c[0][0]+3*u*u*t*c[1][0]+3*u*t*t*c[2][0]+t**3*c[3][0],u**3*c[0][1]+3*u*u*t*c[1][1]+3*u*t*t*c[2][1]+t**3*c[3][1]];}draw(ssvg,sample(t=>bez(c1,t),0,1,100).concat(sample(t=>bez(c2,t),0,1,100).slice(1)));
+  // A fixed 16-direction example guide, used unchanged by each candidate.
+  const raw=[[20,20],[71,26],[94,47],[79,70],[39,79],[22,101],[54,116],[101,105],[137,119],[154,145],[130,169],[91,163],[63,183],[36,208],[57,231],[101,225],[137,244],[172,232],[201,249],[216,276],[190,296],[153,290],[117,310],[78,302],[50,322],[27,304],[38,281],[69,267],[101,276],[131,260],[154,270],[179,252],[207,260],[225,238],[204,220],[170,226],[143,207],[112,219],[83,204],[99,183],[126,187],[150,169],[177,176],[197,152],[181,129],[157,138],[133,118],[116,91],[139,76],[165,85],[187,67],[176,48],[145,55],[124,38],[104,50],[82,37],[57,48],[38,34]];
+  function dist(a,b){return Math.hypot(b[0]-a[0],b[1]-a[1]);}
+  function unit(a,b){const d=dist(a,b)||1;return [(b[0]-a[0])/d,(b[1]-a[1])/d];}
+  function currentCurve(P){const dirs=P.slice(1).map((p,i)=>unit(P[i],p));const tang=P.map((_,i)=>i===0?dirs[0]:i===P.length-1?dirs.at(-1):(()=>{let a=Math.atan2(dirs[i-1][1],dirs[i-1][0]),z=Math.atan2(dirs[i][1],dirs[i][0]),turn=Math.atan2(Math.sin(z-a),Math.cos(z-a));a+=turn*.5;return [Math.cos(a),Math.sin(a)];})());let pts=[];for(let i=0;i<P.length-1;i++){let d=dist(P[i],P[i+1]),h0=Math.min(8,d*.28),h1=Math.min(8,d*.28),c=[P[i],[P[i][0]+tang[i][0]*h0,P[i][1]+tang[i][1]*h0],[P[i+1][0]-tang[i+1][0]*h1,P[i+1][1]-tang[i+1][1]*h1],P[i+1]];for(let j=0;j<13;j++){const t=j/12;pts.push(bez(c,t));}}pts.push(P.at(-1));return pts;}
+  function hermiteCurve(P){let pts=[];for(let i=0;i<P.length-1;i++){const p0=P[Math.max(0,i-1)],p1=P[i],p2=P[i+1],p3=P[Math.min(P.length-1,i+2)],d=dist(p1,p2),m1=[(p2[0]-p0[0])*.5,(p2[1]-p0[1])*.5],m2=[(p3[0]-p1[0])*.5,(p3[1]-p1[1])*.5];const c=[p1,[p1[0]+m1[0]*.34,p1[1]+m1[1]*.34],[p2[0]-m2[0]*.34,p2[1]-m2[1]*.34],p2];for(let j=0;j<13;j++)pts.push(bez(c,j/12));}pts.push(P.at(-1));return pts;}
+  function bspline(P){let pts=[];for(let k=0;k<P.length-1;k++){for(let j=0;j<12;j++){const u=j/12,q=1-u;const ix=Math.max(0,Math.min(P.length-4,k));const Q=P.slice(ix,ix+4);let b=[q*q*q/6,(3*u*u*u-6*u*u+4)/6,(-3*u*u*u+3*u*u+3*u+1)/6,u*u*u/6];pts.push([0,1].map(c=>Q.reduce((z,p,i)=>z+b[i]*p[c],0)));}}pts.push(P.at(-1));return pts;}
+  function naturalSpline(P){
+    const chords=P.slice(1).map((point,index)=>dist(P[index],point));
+    const average=chords.reduce((sum,value)=>sum+value,0)/chords.length||1;
+    const turns=P.map((_,index)=>{
+      if(index===0||index===P.length-1)return 0;
+      const a=unit(P[index-1],P[index]),b=unit(P[index],P[index+1]);
+      return Math.atan2(a[0]*b[1]-a[1]*b[0],a[0]*b[0]+a[1]*b[1])/Math.PI;
+    });
+    const intervals=chords.map((value,index)=>Math.max(.08,(value/average)**.85*(1+.2*(turns[index]+turns[index+1])*.5*.24)));
+    const second=[P.map(()=>0),P.map(()=>0)];
+    for(let axis=0;axis<2;axis++){
+      const count=P.length-2,diag=[],upper=[],lower=[],rhs=[];
+      for(let row=0;row<count;row++){
+        const knot=row+1,before=intervals[knot-1],after=intervals[knot];
+        const prev=(P[knot][axis]-P[knot-1][axis])/before,next=(P[knot+1][axis]-P[knot][axis])/after;
+        lower.push(row===0?0:before);diag.push(2*(before+after));upper.push(row===count-1?0:after);rhs.push(6*(next-prev));
+      }
+      for(let row=1;row<count;row++){const f=lower[row]/diag[row-1];diag[row]-=f*upper[row-1];rhs[row]-=f*rhs[row-1];}
+      const solved=Array(count).fill(0);solved[count-1]=rhs[count-1]/diag[count-1];
+      for(let row=count-2;row>=0;row--)solved[row]=(rhs[row]-upper[row]*solved[row+1])/diag[row];
+      for(let row=0;row<count;row++)second[axis][row+1]=solved[row];
+    }
+    const pts=[];
+    for(let index=0;index<chords.length;index++){
+      const start=P[index],end=P[index+1],h=intervals[index];
+      const c1=[0,1].map(axis=>start[axis]+(end[axis]-start[axis])/3-h*h*(2*second[axis][index]+second[axis][index+1])/18);
+      const c2=[0,1].map(axis=>end[axis]-(end[axis]-start[axis])/3-h*h*(second[axis][index]+2*second[axis][index+1])/18);
+      const controls=[start,c1,c2,end];
+      for(let step=0;step<24;step++)pts.push(bez(controls,step/24));
+    }
+    pts.push(P.at(-1));
+    return pts;
+  }
+  function simplified(P){return P.filter((p,i)=>i===0||i===P.length-1||i%2===0||dist(P[i-1],p)>40);}
+  function renderCompare(id,pts,cls='path',anchors=[]){const s=document.getElementById(id);add(s,'rect',{x:0,y:0,width:250,height:350,class:'paper'});for(let x=20;x<250;x+=52)add(s,'path',{d:`M${x} 0V350`,class:'guide'});for(let y=22;y<350;y+=52)add(s,'path',{d:`M0 ${y}H250`,class:'guide'});const mapped=pts.map(q=>[q[0]+10,q[1]+13]);draw(s,mapped,cls);anchors.forEach((q,i)=>{if(i%3===0)add(s,'circle',{cx:q[0]+10,cy:q[1]+13,r:1.6,class:'anchor'});});return length(mapped);}
+  const current=naturalSpline(raw),herm=hermiteCurve(raw),bs=bspline(raw),poly=simplified(raw);
+  document.getElementById('current-length').textContent=`取樣弧長 ${renderCompare('current-rounded',current).toFixed(1)} mm`;
+  document.getElementById('hermite-length').textContent=`取樣弧長 ${renderCompare('hermite',herm).toFixed(1)} mm`;
+  document.getElementById('bspline-length').textContent=`取樣弧長 ${renderCompare('bspline',bs).toFixed(1)} mm`;
+  const simpl=renderCompare('paired-polyline',poly,'poly');document.getElementById('poly-length').textContent=`${raw.length} 個主點 → ${poly.length} 個點 · ${simpl.toFixed(1)} mm`;
+})();
+</script>
+</body>
+</html>
