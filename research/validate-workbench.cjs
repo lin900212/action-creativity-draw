@@ -2,6 +2,7 @@
 const fs = require("node:fs");
 const vm = require("node:vm");
 const path = require("node:path");
+const { execFileSync } = require("node:child_process");
 
 const root = path.resolve(__dirname, "..");
 const appSource = fs.readFileSync(path.join(root, "app.js"), "utf8");
@@ -146,7 +147,7 @@ const virtualClock = { now: Date.now() };
 class TestDate extends Date {
   static now() { return virtualClock.now; }
 }
-const exposed = `globalThis.__workbench = { state, regenerate, getJsonExport, buildPdf, exportJson, exportPdf, updateCommonParameter, updateSpecificParameter, flushScheduledRegeneration, paperChanged, handleOrientationChange, render, makeDashIntervals, subpathBetweenDistances, createCandidate, smoothExistingLayout, translateToPaper, scoreCandidate, layoutAttempts, measureCoverage, practice, openPractice, closePractice, resetPractice, setPracticeType, updatePracticeClock, handlePracticePointerDown, handlePracticePointerMove, endPracticeStroke };\nglobalThis.__testClock = { advance(milliseconds) { virtualClock.now += milliseconds; } };\n`;
+const exposed = `globalThis.__workbench = { state, regenerate, getJsonExport, buildPdf, exportJson, exportPdf, updateCommonParameter, updateSpecificParameter, updateCrossingTarget, cancelScheduledRegeneration, flushScheduledRegeneration, paperChanged, handleOrientationChange, render, makeDashIntervals, subpathBetweenDistances, createCandidate, smoothExistingLayout, translateToPaper, scoreCandidate, layoutAttempts, measureCoverage, measureSegmentCells, analyzeGeometry, practice, openPractice, closePractice, resetPractice, setPracticeType, updatePracticeClock, handlePracticePointerDown, handlePracticePointerMove, endPracticeStroke };\nglobalThis.__testClock = { advance(milliseconds) { virtualClock.now += milliseconds; } };\n`;
 const instrumented = appSource.replace(initialGeneration, `${exposed}${initialGeneration}`);
 const context = vm.createContext({
   document,
@@ -174,13 +175,111 @@ const context = vm.createContext({
 vm.runInContext(instrumented, context, { filename: "app.js", timeout: 30000 });
 const workbench = context.__workbench;
 const assert = (condition, message) => { if (!condition) throw new Error(message); };
+const geometryChecks = (() => {
+  const measure = (points, crossingTarget = 0) => workbench.analyzeGeometry(points, 12, 0, crossingTarget);
+  const noCrossing = measure([[0, 0], [10, 0], [10, 10], [0, 10]]);
+  const oneCrossingPath = [[-10, 0], [10, 0], [15, 5], [15, 10], [15, 20], [15, 30], [0, 30], [0, -10]];
+  const oneCrossing = measure(oneCrossingPath);
+  const interiorCrossing = measure([[0, 0], [20, 20], [0, 20], [20, 0]]);
+  const spacingCrossingPath = [
+    [-30, 0], [30, 0], [45, 15], [60, 30], [90, 30], [105, 15], [105, -30], [90, -45], [0, -45], [0, 30],
+  ];
+  const oneCrossingWithSpacingException = workbench.analyzeGeometry(spacingCrossingPath, 12, 0, 1);
+  const spacingViolationOutsideCrossing = workbench.analyzeGeometry([
+    [-30, 0], [30, 0], [30, -10], [50, -10], [50, 30], [0, 30], [0, -20],
+    [-35, -20], [-35, 10], [-30, 10], [-30, 5], [-20, 5],
+  ], 12, 0, 1);
+  const threeCrossingPath = [[-10, 0], [10, 0], [15, 0], [15, 10], [10, 10], [-10, 10], [-15, 10], [-15, 20], [-10, 20], [10, 20], [15, 25], [15, 30], [0, 30], [0, -10]];
+  const threeCrossings = measure(threeCrossingPath);
+  const subdivided = oneCrossingPath.flatMap((point, index) => {
+    if (index === oneCrossingPath.length - 1) return [point];
+    const next = oneCrossingPath[index + 1];
+    return [point, [(point[0] + next[0]) / 2, (point[1] + next[1]) / 2]];
+  });
+  const repeatedSamples = measure(subdivided);
+  const closeCrossingsPath = [[-10, 0], [10, 0], [15, 5], [15, 10], [10, 0.2], [-10, 0.2], [-15, 5], [-15, 12], [10, 12], [10, 5], [0, 5], [0, -1]];
+  const closeCrossings = measure(closeCrossingsPath);
+  const contact = measure([[-10, 0], [10, 0], [15, 5], [15, 10], [10, 10], [5, 0], [0, 10]]);
+  const overlap = measure([[-10, 0], [10, 0], [15, 5], [15, 10], [5, 10], [5, 0], [-5, 0]]);
+  for (const endpoint of [[20, 0], [0, 0]]) {
+    const retraced = measure([[0, 0], [30, 0], endpoint]);
+    assert(retraced.intersections === 0 && retraced.overlapCount === 1 && retraced.minimumDistance === 0,
+      "Adjacent segments must report partial and complete retracing as overlap");
+  }
+  for (const endpoint of [[40, 0], [30, 10]]) {
+    const adjacent = measure([[0, 0], [30, 0], endpoint]);
+    assert(adjacent.overlapCount === 0 && adjacent.contactCount === 0,
+      "Straight continuation and an ordinary turn must share an endpoint without a geometry warning");
+  }
+  const sharedJunction = measure([
+    [-10, 0], [10, 0], [20, 0], [20, 20], [-10, 20], [-20, 20], [-20, -10], [0, -10], [0, 10],
+    [15, 15], [20, 20], [20, -15], [-15, -15], [-10, -10], [10, 10],
+  ]);
+  assert(noCrossing.intersections === 0, "A simple route must have zero crossings");
+  assert(oneCrossing.intersections === 1, "The known single-crossing route must count once");
+  assert(interiorCrossing.intersections === 1 && interiorCrossing.minimumDistance === 0,
+    "A proper intersection inside both line segments must have zero centerline distance");
+  assert(oneCrossingWithSpacingException.intersections === 1
+    && oneCrossingWithSpacingException.minimumDistance >= 12,
+  "A requested crossing may waive spacing only in its local crossing neighborhood");
+  assert(spacingViolationOutsideCrossing.intersections === 1
+    && spacingViolationOutsideCrossing.minimumDistance < 12,
+  "A close pass outside the requested crossing neighborhood must still fail spacing");
+  assert(threeCrossings.intersections === 3, "The known three-crossing route must count three events");
+  assert(repeatedSamples.intersections === 1, "Resampling one crossing must not duplicate its event");
+  assert(closeCrossings.intersections === 2, "Two crossings 0.2 mm apart must remain distinct");
+  assert(contact.intersections === 0 && contact.contactCount > 0, "A touch that turns back to the same side must be invalid and not count as a crossing");
+  assert(overlap.intersections === 0 && overlap.overlapCount > 0, "Collinear route overlap must be invalid and not count as a crossing");
+  assert(sharedJunction.junctionCount > 0, "Three path visits through a shared crossing point must be marked as an invalid junction");
+  return { zero: noCrossing.intersections, one: oneCrossing.intersections,
+    interiorCrossingMinimumSpacing: interiorCrossing.minimumDistance,
+    spacingViolationOutsideCrossing: spacingViolationOutsideCrossing.minimumDistance,
+    three: threeCrossings.intersections,
+    repeatedSamples: repeatedSamples.intersections, close: closeCrossings.intersections,
+    requestedCrossingMinimumSpacing: oneCrossingWithSpacingException.minimumDistance,
+    contacts: contact.contactCount, overlaps: overlap.overlapCount, sharedJunctions: sharedJunction.junctionCount };
+})();
+const crossingInputChecks = (() => {
+  workbench.updateCrossingTarget("curve", 2);
+  assert(workbench.state.parameters.curve.crossingTarget === 2
+    && workbench.state.parameters.polyline.crossingTarget === 2,
+  "Editing a crossing target with both paths selected must update both");
+  workbench.cancelScheduledRegeneration();
+  workbench.state.selected.polyline = false;
+  workbench.updateCrossingTarget("curve", 1);
+  assert(workbench.state.parameters.curve.crossingTarget === 1
+    && workbench.state.parameters.polyline.crossingTarget === 2,
+  "Editing one selected path must preserve the other path's crossing target");
+  workbench.cancelScheduledRegeneration();
+  workbench.state.selected.polyline = true;
+  workbench.updateCrossingTarget("curve", 0);
+  workbench.cancelScheduledRegeneration();
+  workbench.state.showGrid = true;
+  workbench.render();
+  assert((elements.get("curve-preview").innerHTML.match(/class="coverage-label"/g) ?? []).length === 9
+    && (elements.get("polyline-preview").innerHTML.match(/class="coverage-label"/g) ?? []).length === 9,
+  "Showing the grid must display each of the nine cell length shares on both previews");
+  workbench.state.showGrid = false;
+  workbench.render();
+  return { pairedUpdate: true, singleUpdate: true, labeledGridCellsPerPreview: 9 };
+})();
 const metrics = (path) => ({
+  attempt: path.attempt,
+  targetLengthMm: path.targetLength,
   lengthMm: Number(path.actualLength.toFixed(1)),
   turnCount: path.turnCount,
   densityPer100Mm: Number((path.turnCount / path.actualLength * 100).toFixed(2)),
   intersections: path.analysis.intersections,
   minimumSpacingMm: Number.isFinite(path.analysis.minimumDistance) ? path.analysis.minimumDistance : null,
   coverage: path.coverage.count,
+  cellLengthSharesPercent: path.coverage.cellShares.map((share) => Number((share * 100).toFixed(2))),
+  fineGridPeakSharePercent: Number((path.coverage.maximumFineCellShare * 100).toFixed(1)),
+  meanAbsoluteShareErrorPercent: Number((path.coverage.meanAbsoluteError * 100).toFixed(2)),
+  outOfBoundsLengthMm: Number(path.coverage.outsideLength.toFixed(2)),
+  fitsPaperBounds: path.fits,
+  crossingTarget: path.parameters.crossingTarget ?? 0,
+  crossingTargetMet: path.analysis.intersections === (path.parameters.crossingTarget ?? 0),
+  satisfiesGeometryConstraints: Boolean(path.satisfiesGeometryConstraints),
   lowCurvatureRunMm: path.curveDiagnostics?.maximumLowCurvatureRunMm ?? null,
   joinGapMm: path.curveDiagnostics?.continuity?.maximumJoinPositionGapMm ?? null,
   tangentMismatchDegrees: path.curveDiagnostics?.continuity?.maximumTangentMismatchDegrees ?? null,
@@ -190,8 +289,85 @@ const metrics = (path) => ({
   retainedTurns: path.type === "polyline" ? path.turnCount : null,
 });
 
+function compareWithV100(targetLengths, currentResults) {
+  let baselineSource = execFileSync("git", ["show", "v1.0.0:app.js"], { cwd: root, encoding: "utf8" });
+  if (!baselineSource.includes(initialGeneration)) throw new Error("Could not find v1.0.0 initialization point");
+  const oldSearchLimit = "const count = fullSearch ? 336 : longestTarget >= 1200 ? 252 : 168;";
+  const matchedBudgetSearchLimit = "const count = longestTarget >= 2400 ? 48 : fullSearch ? 336 : longestTarget >= 1200 ? 252 : 168;";
+  if (!baselineSource.includes(oldSearchLimit)) throw new Error("Could not find the v1.0.0 candidate search limit");
+  baselineSource = baselineSource.replace(oldSearchLimit, matchedBudgetSearchLimit);
+  const baselineInstrumented = baselineSource.replace(initialGeneration,
+    "  globalThis.__baselineWorkbench = { state, regenerate };");
+  vm.runInContext(baselineInstrumented, context, { filename: "v1.0.0/app.js", timeout: 30000 });
+  const baseline = context.__baselineWorkbench;
+  baseline.state.selected = { curve: true, polyline: true };
+  baseline.state.paper.width = 353;
+  baseline.state.paper.height = 500;
+  baseline.state.paper.margin = 18;
+  baseline.state.paper.orientation = "portrait";
+  baseline.state.paper.format = "B3-ISO";
+  baseline.state.minimumSpacing = 12;
+  baseline.state.lineWidth = 1.2;
+  baseline.state.seed = 20261129;
+
+  const baselineMetrics = (path) => {
+    const cellTotal = path.coverage.lengths.reduce((sum, length) => sum + length, 0);
+    const cellLengthSharesPercent = path.coverage.lengths.map((length) => Number((cellTotal > 0 ? length / cellTotal * 100 : 0).toFixed(2)));
+    return {
+      attempt: path.attempt,
+      targetLengthMm: path.targetLength,
+      lengthMm: Number(path.actualLength.toFixed(1)),
+      intersections: path.analysis.intersections,
+      minimumSpacingMm: Number.isFinite(path.analysis.minimumDistance) ? Number(path.analysis.minimumDistance.toFixed(2)) : null,
+      coverage: path.coverage.count,
+      cellLengthSharesPercent,
+      maximumCellSharePercent: Number(Math.max(...cellLengthSharesPercent).toFixed(2)),
+      meanAbsoluteShareErrorPercent: Number((cellLengthSharesPercent.reduce((sum, share) => sum + Math.abs(share - 100 / 9), 0) / 9).toFixed(2)),
+      outOfBoundsLengthMm: Number(Math.max(0, path.actualLength - cellTotal).toFixed(2)),
+      fits: path.fits,
+    };
+  };
+
+  const baselineResults = [];
+  for (const targetLength of targetLengths) {
+    baseline.state.paths = { curve: null, polyline: null };
+    baseline.state.parameters.curve.targetLength = targetLength;
+    baseline.state.parameters.polyline.targetLength = targetLength;
+    baseline.state.seed = 20261129;
+    baseline.regenerate(["curve", "polyline"]);
+    baselineResults.push({
+      targetLength,
+      seed: 20261129,
+      attemptLimit: targetLength >= 2400 ? 48 : targetLength >= 1200 ? 252 : 168,
+      curve: baselineMetrics(baseline.state.paths.curve),
+      polyline: baselineMetrics(baseline.state.paths.polyline),
+    });
+  }
+
+  const comparisons = targetLengths.map((targetLength) => {
+    const before = baselineResults.find((result) => result.targetLength === targetLength);
+    const after = currentResults.find((result) => result.targetLength === targetLength && result.seed === 20261129);
+    const comparison = { targetLength, seed: 20261129 };
+    for (const type of ["curve", "polyline"]) {
+      const oldPath = before[type];
+      const newPath = after[type];
+      comparison[type] = {
+        old: oldPath,
+        new: newPath,
+        peakCellShareChangePercentagePoints: Number((Math.max(...newPath.cellLengthSharesPercent)
+          - oldPath.maximumCellSharePercent).toFixed(2)),
+        meanAbsoluteShareErrorChangePercentagePoints: Number((newPath.meanAbsoluteShareErrorPercent
+          - oldPath.meanAbsoluteShareErrorPercent).toFixed(2)),
+      };
+    }
+    return comparison;
+  });
+  return { baselineResults, comparisons };
+}
+
 async function main() {
 const results = [];
+let seedReplaySnapshot = null;
 workbench.state.parameters.curve.targetLength = 1200;
 workbench.state.parameters.polyline.targetLength = 1200;
 workbench.state.seed = 20261129;
@@ -209,26 +385,67 @@ for (const attempt of workbench.layoutAttempts(["curve", "polyline"], true)) {
     score: workbench.scoreCandidate(candidate),
   });
 }
-for (const targetLength of [700, 1200]) {
+for (const targetLength of [700, 4_885, 5_000, 1200]) {
   workbench.state.parameters.curve.targetLength = targetLength;
   workbench.state.parameters.polyline.targetLength = targetLength;
-  for (const seed of [20261129, 20261130, 20261201]) {
+  const seeds = targetLength > 2400 ? [20261129] : [20261129, 20261130, 20261201];
+  for (const seed of seeds) {
     workbench.state.seed = seed;
     workbench.regenerate(["curve", "polyline"]);
+    assert(workbench.state.minimumSpacing === 12
+      && workbench.state.parameters.curve.targetLength === targetLength
+      && workbench.state.parameters.polyline.targetLength === targetLength,
+    `Generation must preserve the ${targetLength} mm target and 12 mm spacing setting`);
     const curve = workbench.state.paths.curve;
     const polyline = workbench.state.paths.polyline;
     const result = { targetLength, seed, curve: metrics(curve), polyline: metrics(polyline) };
+    if (targetLength === 700 && seed === 20261129) {
+      seedReplaySnapshot = { curve: JSON.stringify(curve.points), polyline: JSON.stringify(polyline.points) };
+    }
     for (const type of ["curve", "polyline"]) {
       const pathMetrics = result[type];
-      assert(pathMetrics.intersections === 0, `${type} route has a self intersection for seed ${seed}`);
-      assert(pathMetrics.minimumSpacingMm >= 12,
-        `${type} route has ${pathMetrics.minimumSpacingMm} mm spacing for ${targetLength} mm and seed ${seed}; expected at least 12 mm`);
+      if (targetLength <= 1200) {
+        assert(pathMetrics.intersections === 0, `${type} route has a self crossing for ${targetLength} mm and seed ${seed}`);
+        assert(workbench.state.paths[type].analysis.overlapCount === 0,
+          `${type} route overlaps itself for ${targetLength} mm and seed ${seed}`);
+        assert(pathMetrics.minimumSpacingMm >= 12,
+          `${type} route has ${pathMetrics.minimumSpacingMm} mm spacing for ${targetLength} mm and seed ${seed}; expected at least 12 mm`);
+      } else {
+        const path = workbench.state.paths[type];
+        assert(pathMetrics.satisfiesGeometryConstraints
+          && pathMetrics.intersections === 0
+          && pathMetrics.minimumSpacingMm >= 12
+          && pathMetrics.coverage === 9
+          && pathMetrics.fitsPaperBounds
+          && path.analysis.contactCount === 0
+          && path.analysis.overlapCount === 0
+          && path.analysis.junctionCount === 0,
+        `${type} route must meet all final geometry constraints for ${targetLength} mm and seed ${seed}`);
+        const peakShare = Math.max(...pathMetrics.cellLengthSharesPercent);
+        const peakShareLimit = targetLength === 4885
+          ? (type === "curve" ? 15.99 : 16.21)
+          : (type === "curve" ? 15.73 : 16.01);
+        assert(peakShare <= peakShareLimit,
+          `${type} route peak grid share ${peakShare}% exceeds ${peakShareLimit}% at ${targetLength} mm`);
+      }
+      assert(Math.abs(workbench.state.paths[type].coverage.cellShares.reduce((sum, share) => sum + share, 0) - 1) < 1e-8,
+        `${type} cell shares should account for all in-bounds path length for ${targetLength} mm and seed ${seed}`);
     }
-    assert(result.curve.lowCurvatureRunMm <= 12, `Curve has a near-straight run over 12 mm for seed ${seed}`);
-    assert(result.curve.joinGapMm <= 0.01 && result.curve.tangentMismatchDegrees <= 0.5
-      && result.curve.curvatureJumpPerMm <= 0.001 && result.curve.degenerateJoins === 0,
-    `Curve Bezier joins are not sufficiently smooth for seed ${seed}`);
-    if (targetLength === 1200) assert(result.curve.coverage >= 8 && result.polyline.coverage >= 8,
+    if (targetLength <= 1200) {
+      assert(result.curve.lowCurvatureRunMm <= 12, `Curve has a near-straight run over 12 mm for seed ${seed}`);
+      assert(result.curve.joinGapMm <= 0.01 && result.curve.tangentMismatchDegrees <= 0.5
+        && result.curve.curvatureJumpPerMm <= 0.001 && result.curve.degenerateJoins === 0,
+      `Curve Bezier joins are not sufficiently smooth for seed ${seed}`);
+    } else {
+      const curveIssues = workbench.state.paths.curve.issues;
+      assert(result.curve.lowCurvatureRunMm <= 12 || curveIssues.some((issue) => issue.includes("持續近似直線")),
+        `A long pressure-test curve with a near-straight run must display a shape warning for seed ${seed}`);
+      assert((result.curve.joinGapMm <= 0.01 && result.curve.tangentMismatchDegrees <= 0.5
+        && result.curve.curvatureJumpPerMm <= 0.001 && result.curve.degenerateJoins === 0)
+        || curveIssues.some((issue) => issue.includes("曲線接點")),
+      `A long pressure-test curve with a join warning must report it for seed ${seed}`);
+    }
+    if (targetLength >= 1200) assert(result.curve.coverage >= 8 && result.polyline.coverage >= 8,
       `The 1,200 mm B3 route left more than one area unvisited for seed ${seed}`);
     const missingAreas = 9 - Math.min(curve.coverage.count, polyline.coverage.count);
     const coverageMessage = getElement("layout-feedback").textContent;
@@ -239,6 +456,133 @@ for (const targetLength of [700, 1200]) {
     results.push(result);
   }
 }
+
+workbench.state.selected = { curve: true, polyline: true };
+workbench.state.parameters.curve.targetLength = 700;
+workbench.state.parameters.polyline.targetLength = 700;
+workbench.state.parameters.curve.crossingTarget = 0;
+workbench.state.parameters.polyline.crossingTarget = 0;
+workbench.state.seed = 20261129;
+workbench.regenerate(["curve", "polyline"]);
+const seedReplayCheck = {
+  curve: JSON.stringify(workbench.state.paths.curve.points) === seedReplaySnapshot.curve,
+  polyline: JSON.stringify(workbench.state.paths.polyline.points) === seedReplaySnapshot.polyline,
+};
+assert(seedReplayCheck.curve && seedReplayCheck.polyline,
+  "The same seed and settings must reproduce the same final curve and polyline geometry");
+
+workbench.state.selected = { curve: true, polyline: false };
+workbench.state.parameters.curve.targetLength = 700;
+workbench.state.parameters.curve.crossingTarget = 1;
+workbench.state.seed = 20261129;
+workbench.regenerate(["curve"]);
+const generatedCrossingPath = workbench.state.paths.curve;
+const generatedCrossingLabel = elements.get("curve-crossings").textContent;
+const generatedCrossingUnmetClass = elements.get("curve-crossings").classList.contains("is-unmet");
+assert(generatedCrossingLabel === `交叉 ${generatedCrossingPath.analysis.intersections} / 目標 1`,
+  "The preview must show the measured crossing count and the requested target");
+assert(generatedCrossingUnmetClass === (generatedCrossingPath.analysis.intersections !== 1
+  || generatedCrossingPath.analysis.contactCount > 0
+  || generatedCrossingPath.analysis.overlapCount > 0
+  || generatedCrossingPath.analysis.junctionCount > 0),
+"The crossing status style must distinguish a reached target from an unmet crossing target");
+assert(generatedCrossingPath.satisfiesGeometryConstraints
+  === (generatedCrossingPath.analysis.intersections === 1
+    && generatedCrossingPath.analysis.overlapCount === 0
+    && generatedCrossingPath.analysis.contactCount === 0
+    && generatedCrossingPath.analysis.junctionCount === 0
+    && generatedCrossingPath.analysis.minimumDistance >= workbench.state.minimumSpacing
+    && generatedCrossingPath.fits),
+"The path must report whether the generated target and geometric constraints were all met");
+assert(generatedCrossingPath.analysis.intersections === 1
+  && generatedCrossingPath.analysis.minimumDistance >= 12
+  && generatedCrossingPath.satisfiesGeometryConstraints,
+"The fixed-seed B3 route with one requested crossing must retain 12 mm clearance outside its local exception");
+const pairedCrossingCases = [];
+for (const seed of [20261129, 0xF057718C]) {
+  workbench.state.selected = { curve: true, polyline: true };
+  workbench.state.parameters.polyline.targetLength = 700;
+  workbench.state.parameters.polyline.crossingTarget = 1;
+  workbench.state.seed = seed;
+  workbench.regenerate(["curve", "polyline"]);
+  const conditions = workbench.getJsonExport().conditions;
+  for (const type of ["curve", "polyline"]) {
+    const path = workbench.state.paths[type];
+    const diagnostic = path.analysis.crossingDiagnostics[0];
+    assert(path.analysis.intersections === 1 && path.satisfiesGeometryConstraints
+      && path.analysis.minimumDistance >= 12
+      && diagnostic.angleDegrees >= 65
+      && diagnostic.approachDepartureTurnDegrees <= 30
+      && diagnostic.accessDistanceMm >= 18
+      && !elements.get(`${type}-crossings`).classList.contains("is-unmet")
+      && conditions[type].crossingTargetMet,
+    `The finalized ${type} must meet the B3 700 mm single-crossing constraints for seed ${seed}`);
+    pairedCrossingCases.push({ seed, type, minimumSpacingMm: path.analysis.minimumDistance, ...diagnostic });
+  }
+}
+workbench.state.selected = { curve: true, polyline: false };
+workbench.state.paths.curve = generatedCrossingPath;
+const generatedCrossingCase = {
+  measured: generatedCrossingPath.analysis.intersections,
+  target: 1,
+  matched: generatedCrossingPath.analysis.intersections === 1,
+  markedUnmet: generatedCrossingUnmetClass,
+  feasible: generatedCrossingPath.satisfiesGeometryConstraints,
+  label: generatedCrossingLabel,
+  minimumSpacingMm: Number(generatedCrossingPath.analysis.minimumDistance.toFixed(2)),
+  contacts: generatedCrossingPath.analysis.contactCount,
+  overlaps: generatedCrossingPath.analysis.overlapCount,
+  sharedJunctions: generatedCrossingPath.analysis.junctionCount,
+  paired: pairedCrossingCases,
+};
+const fourCrossingCases = [];
+for (const seed of [20261129, 0xFFDEC075]) {
+  for (const types of [["curve"], ["polyline"], ["curve", "polyline"]]) {
+    workbench.state.selected = Object.fromEntries(["curve", "polyline"].map((type) => [type, types.includes(type)]));
+    for (const type of types) {
+      Object.assign(workbench.state.parameters[type], { targetLength: 1200, crossingTarget: 4 });
+    }
+    workbench.state.seed = seed;
+    workbench.regenerate(types);
+    const conditions = workbench.getJsonExport().conditions;
+    for (const type of types) {
+      const path = workbench.state.paths[type];
+      assert(path.analysis.intersections === 4 && path.satisfiesGeometryConstraints
+        && path.analysis.minimumDistance >= 12 && path.fits
+        && path.analysis.contactCount === 0 && path.analysis.overlapCount === 0 && path.analysis.junctionCount === 0
+        && path.analysis.crossingDiagnostics.every((crossing) => crossing.angleDegrees >= 65
+          && crossing.approachDepartureTurnDegrees <= 30 && crossing.accessDistanceMm >= 18),
+      `The finalized ${type} must meet all four-crossing constraints for seed ${seed} (${types.join("+")})`);
+      assert(elements.get(`${type}-crossings`).textContent === "交叉 4 / 目標 4"
+        && elements.get(`${type}-compact-status`).textContent.includes("交叉 4 / 目標 4")
+        && conditions[type].crossingTargetMet && conditions[type].selfIntersectionCount === 4,
+      `Both previews and Unity JSON must report the four finalized ${type} crossings`);
+      fourCrossingCases.push({ seed, type, paired: types.length === 2, ...metrics(path) });
+    }
+  }
+}
+workbench.state.selected = { curve: true, polyline: false };
+workbench.state.paths.curve = generatedCrossingPath;
+workbench.state.parameters.curve.crossingTarget = 2;
+generatedCrossingPath.parameters.crossingTarget = 2;
+workbench.render();
+const generatedUnmetLabel = elements.get("curve-crossings").textContent;
+const generatedUnmetClass = elements.get("curve-crossings").classList.contains("is-unmet");
+assert(generatedUnmetLabel === "交叉 1 / 目標 2" && generatedUnmetClass,
+  "The preview must mark a generated route as unmet when the requested crossing count is changed to two");
+generatedCrossingCase.unmetLabel = generatedUnmetLabel;
+generatedCrossingCase.markedUnmetAfterTargetChange = generatedUnmetClass;
+workbench.state.minimumSpacing = 10000;
+workbench.render();
+const fallbackWarningCheck = workbench.state.paths.curve.issues.some((issue) => issue.includes("此設定下未找到符合條件的路徑"));
+assert(fallbackWarningCheck, "An intentionally infeasible route must retain the constraint fallback warning");
+workbench.state.minimumSpacing = 12;
+workbench.state.selected = { curve: true, polyline: true };
+workbench.state.parameters.curve.crossingTarget = 0;
+workbench.state.parameters.polyline.crossingTarget = 0;
+workbench.state.parameters.curve.targetLength = 1200;
+workbench.state.parameters.polyline.targetLength = 1200;
+workbench.regenerate(["curve", "polyline"]);
 
 const stableCurve = workbench.state.paths.curve;
 const startBeforePaperChange = stableCurve.points[0].join(",");
@@ -271,17 +615,32 @@ workbench.handleOrientationChange("portrait");
 assert(workbench.state.paper.width === 353 && workbench.state.paper.height === 500, "Portrait selection must restore the B3 dimensions");
 
 const exported = workbench.getJsonExport();
-assert(exported.schemaVersion === "1.3", "JSON schema version must be 1.3");
+assert(exported.schemaVersion === "1.4", "JSON schema version must be 1.4");
 assert(exported.conditions.curve.curveModel.curveSegments.length > 0, "Curve JSON must include reconstructable cubic segments");
 assert(exported.conditions.curve.points[0].distanceMm === 0, "Curve sample distance must start at zero");
 assert(exported.conditions.polyline.points.length === workbench.state.paths.polyline.points.length, "Polyline point list must remain compatible with the final geometry");
 assert(exported.conditions.polyline.points.some((point) => point.order === 1), "Polyline JSON must preserve ordered vertices");
 assert(exported.conditions.curve.dashPattern.lineCap === "butt" && exported.conditions.polyline.dashPattern.lineCap === "butt",
   "Both conditions must use flat dash ends");
+assert(exported.conditions.curve.directionModel.sectorCount === 16
+  && exported.conditions.polyline.directionModel.sectorCount === 16
+  && exported.conditions.curve.dashPattern.lineJoin === "round"
+  && exported.conditions.polyline.dashPattern.lineJoin === "miter",
+"The export must retain 16 main directions, smooth curves and sharp polyline corners");
 assert(exported.conditions.curve.dashPattern.visibleIntervals.length > 0 && exported.conditions.polyline.dashPattern.visibleIntervals.length > 0,
   "Unity JSON must include explicit dash intervals for both conditions");
 assert(exported.conditions.curve.curveModel.diagnostics.maximumTangentMismatchDegrees <= 0.5,
   "Unity JSON must report smooth curve joins");
+for (const type of ["curve", "polyline"]) {
+  const condition = exported.conditions[type];
+  assert(condition.targetCrossingCount === workbench.state.paths[type].parameters.crossingTarget
+    && condition.crossingTargetMet === (condition.selfIntersectionCount === condition.targetCrossingCount
+      && condition.nonCrossingContactCount === 0
+      && condition.overlappingSegmentCount === 0
+      && condition.sharedCrossingJunctionCount === 0)
+    && condition.paperCoverage.cellLengthSharesPercent.length === 9,
+  `Unity JSON must preserve crossing status and nine-cell coverage for ${type}`);
+}
 const curvePdf = await workbench.buildPdf("curve").text();
 const polylinePdf = await workbench.buildPdf("polyline").text();
 workbench.exportJson();
@@ -336,10 +695,21 @@ const mediaBox = curvePdf.match(/\/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/);
 assert(Math.abs(Number(mediaBox[1]) - expectedPdfWidth) < 1e-8
   && Math.abs(Number(mediaBox[2]) - expectedPdfHeight) < 1e-8, "PDF MediaBox must match the paper's physical dimensions");
 
+const standaloneHtml = fs.readFileSync(path.join(root, "描線路徑工作台.html"), "utf8");
+const embeddedStyle = standaloneHtml.match(/<style>\s*([\s\S]*?)<\/style>/)?.[1]?.trim();
+const embeddedApp = standaloneHtml.match(/<script>\s*([\s\S]*?)<\/script>/)?.[1]?.trim();
+assert(embeddedStyle === fs.readFileSync(path.join(root, "styles.css"), "utf8").trim()
+  && embeddedApp === fs.readFileSync(path.join(root, "app.js"), "utf8").trim(),
+"The single-file edition must contain the current web CSS and application JavaScript");
+
 workbench.openPractice();
 const practice = workbench.practice;
 const practiceDialog = elements.get("practice-dialog");
 assert(practiceDialog.open, "Opening practice must show the drawing dialog");
+const practiceCanvas = elements.get("practice-canvas");
+assert((practiceCanvas.innerHTML.match(/class="route-line curve"/g) ?? []).length
+  === exported.conditions.curve.dashPattern.visibleIntervals.length,
+"Practice must render the same finalized curve dash intervals as preview and Unity JSON");
 assert(practice.startedAt === null && practice.secondsLeft === 180, "A new practice session must wait at 03:00");
 const practicePoint = (point, pointerId) => ({
   clientX: point[0],
@@ -402,9 +772,23 @@ workbench.closePractice();
 assert(!practiceDialog.open && window.intervalCallback === null && practice.pointerId === null,
 "Closing practice must stop the timer and release the active pointer");
 
+const versionComparison = compareWithV100([700, 1200, 4885, 5000], results);
+
 console.log(JSON.stringify({
   checks: [
     "B3 700 mm and 1,200 mm routes across three seeds",
+    "B3 4,885 mm and 5,000 mm pressure cases retain requested length and spacing settings",
+    "same-seed v1.0.0 comparison for both routes at B3 700, 1,200, 4,885 and 5,000 mm",
+    "identical seed and settings reproduce identical finalized curve and polyline points",
+    "0, 1 and 3 crossings, distinct close crossings, resampled events, touches, overlaps and shared junctions",
+    "adjacent partial and complete retraces are overlaps, and ordinary connected segments remain valid",
+    "requested crossings receive only a local line-spacing exception",
+    "segment-interior intersections report zero clearance and preserve spacing violations outside crossing exceptions",
+    "fixed-seed B3 4,885 mm and 5,000 mm curve and polyline routes meet final geometry and grid-share limits",
+    "B3 700 mm single and paired routes retain one valid crossing and 12 mm clearance, including after polyline simplification",
+    "B3 1,200 mm curves and polylines retain four valid crossings and 12 mm clearance in both single and paired generation across two seeds",
+    "an intentionally infeasible route still displays the constraint fallback warning",
+    "crossing target inputs update one or both selected paths and expose per-cell percentages",
     "coverage feedback reflects the areas still missing and is omitted when all nine are visited",
     "paper changes preserve existing millimeter coordinates and report fit issues",
     "single and paired path parameter editing",
@@ -412,9 +796,19 @@ console.log(JSON.stringify({
     "Unity JSON includes curve segments, ordered samples and legacy polyline points",
     "JSON and both PDF export actions trigger downloads with valid contents and filenames",
     "both PDFs use the same explicit dash geometry and coordinates as preview and Unity JSON",
+    "standalone edition embeds the same CSS and JavaScript as the web edition",
+    "practice tracing, preview, PDF and Unity JSON share the finalized paths",
     "practice rejects an incorrect start, records unsnapped ink, allows continuation, times out at 180 seconds and resets",
   ],
   resultCount: results.length,
+  geometryChecks,
+  crossingInputChecks,
+  generatedCrossingCase,
+  fourCrossingCases,
+  fallbackWarningCheck,
+  seedReplayCheck,
+  comparison: versionComparison.comparisons,
+  baselineResults: versionComparison.baselineResults,
   candidateSearch: {
     attempts: candidateSearch.length,
     spacingPassCount: candidateSearch.filter((candidate) => candidate.spacing >= 12).length,

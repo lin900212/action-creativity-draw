@@ -37,120 +37,145 @@
       </section>
 
       <div class="workspace">
+        <details class="compact-preview" open>
+          <summary>即時路徑預覽</summary>
+          <div class="compact-preview-papers">
+            <figure>
+              <svg id="curve-compact-preview" aria-hidden="true"><use href="#curve-preview" width="100%" height="100%" /></svg>
+              <figcaption><strong>曲線</strong> <span id="curve-compact-status"></span></figcaption>
+            </figure>
+            <figure>
+              <svg id="polyline-compact-preview" aria-hidden="true"><use href="#polyline-preview" width="100%" height="100%" /></svg>
+              <figcaption><strong>折線</strong> <span id="polyline-compact-status"></span></figcaption>
+            </figure>
+          </div>
+        </details>
+
         <aside class="controls" aria-label="路徑和紙張設定">
-          <section class="control-section paper-section">
-            <div class="section-heading">
-              <div>
-                <h2>紙張版面</h2>
-                <p>換紙會保留路徑的毫米尺寸。需要重排時，按「自動鋪滿紙面」。</p>
-              </div>
-            </div>
+          <details id="paper-settings" class="control-section paper-section control-fold" open>
+            <summary class="section-heading"><h2>紙張版面</h2></summary>
+            <div class="control-fold-body">
+              <p class="control-fold-note">換紙會保留路徑的毫米尺寸。需要重排時，按「自動鋪滿紙面」。</p>
 
-            <label class="field-label" for="paper-format">紙張規格</label>
-            <select id="paper-format" class="select-control">
-              <option value="A4">A4 · 210 × 297 mm</option>
-              <option value="A3">A3 · 297 × 420 mm</option>
-              <option value="A2">A2 · 420 × 594 mm</option>
-              <option value="B4">B4 ISO · 250 × 353 mm</option>
-              <option value="B3-ISO" selected>B3 ISO · 353 × 500 mm</option>
-              <option value="B3-JIS">B3 JIS · 364 × 515 mm</option>
-              <option value="CUSTOM">自訂尺寸</option>
-            </select>
+              <label class="field-label" for="paper-format">紙張規格</label>
+              <select id="paper-format" class="select-control">
+                <option value="A4">A4 · 210 × 297 mm</option>
+                <option value="A3">A3 · 297 × 420 mm</option>
+                <option value="A2">A2 · 420 × 594 mm</option>
+                <option value="B4">B4 ISO · 250 × 353 mm</option>
+                <option value="B3-ISO" selected>B3 ISO · 353 × 500 mm</option>
+                <option value="B3-JIS">B3 JIS · 364 × 515 mm</option>
+                <option value="CUSTOM">自訂尺寸</option>
+              </select>
 
-            <div id="custom-size" class="custom-size" hidden>
-              <label class="field-label" for="paper-width">寬 × 高 <span>mm</span></label>
-              <div class="dimension-inputs">
-                <input id="paper-width" class="number-control" type="number" min="100" max="1000" step="1" value="353" aria-label="紙張寬度，毫米" />
-                <span aria-hidden="true">×</span>
-                <input id="paper-height" class="number-control" type="number" min="100" max="1000" step="1" value="500" aria-label="紙張高度，毫米" />
-              </div>
-            </div>
-
-            <div class="orientation-row">
-              <span class="field-label">方向</span>
-              <div class="segmented" role="group" aria-label="紙張方向">
-                <button type="button" class="segment-button is-active" data-orientation="portrait" aria-pressed="true">直式</button>
-                <button type="button" class="segment-button" data-orientation="landscape" aria-pressed="false">橫式</button>
-              </div>
-            </div>
-
-            <div class="range-control compact-range">
-              <div class="range-heading">
-                <label for="margin-range">頁邊距</label>
-                <output id="margin-value" for="margin-range">18 mm</output>
-              </div>
-              <input id="margin-range" aria-describedby="margin-help" type="range" min="5" max="50" step="1" value="18" />
-            </div>
-            <p id="margin-help" class="control-help">紙邊要留多少空白。加大後，可畫範圍會縮小。</p>
-            <p id="paper-dimensions" class="paper-dimension-note mono">353 × 500 mm · B3 ISO</p>
-          </section>
-
-          <section class="control-section path-section">
-            <div class="section-heading">
-              <div>
-                <h2>要調整哪一張？</h2>
-                <p>可以只調一張，也可以兩張一起調。</p>
-              </div>
-            </div>
-            <div class="condition-list">
-              <label class="condition-option">
-                <input id="select-curve" type="checkbox" checked />
-                <span class="condition-swatch curve-swatch" aria-hidden="true"></span>
-                <span class="condition-copy"><strong>曲線</strong><small>平滑彎道</small></span>
-                <span class="check-mark" aria-hidden="true">✓</span>
-              </label>
-              <label class="condition-option">
-                <input id="select-polyline" type="checkbox" checked />
-                <span class="condition-swatch polyline-swatch" aria-hidden="true"></span>
-                <span class="condition-copy"><strong>折線</strong><small>明確轉角</small></span>
-                <span class="check-mark" aria-hidden="true">✓</span>
-              </label>
-            </div>
-            <p id="selection-note" class="selection-note" aria-live="polite">調整共用設定時，兩張會一起更新。</p>
-          </section>
-
-          <section id="common-controls" class="control-section sliders-section">
-            <div class="section-heading"><div><h2>線要多長、彎要多密？</h2></div></div>
-
-            <div class="range-control length-control">
-              <div class="range-heading">
-                <label for="length-number">目標線長</label>
-                <div class="length-entry">
-                  <input id="length-number" class="number-control" type="number" min="300" max="5000" step="1" value="1200" aria-describedby="length-help" />
-                  <span>mm</span>
+              <div id="custom-size" class="custom-size" hidden>
+                <label class="field-label" for="paper-width">寬 × 高 <span>mm</span></label>
+                <div class="dimension-inputs">
+                  <input id="paper-width" class="number-control" type="number" min="100" max="1000" step="1" value="353" aria-label="紙張寬度，毫米" />
+                  <span aria-hidden="true">×</span>
+                  <input id="paper-height" class="number-control" type="number" min="100" max="1000" step="1" value="500" aria-label="紙張高度，毫米" />
                 </div>
-                <output id="length-value" for="length-number length-range" hidden></output>
               </div>
-              <input id="length-range" type="range" min="300" max="5000" step="1" value="1200" aria-label="目標線長，毫米" aria-describedby="length-help" />
-              <div class="quick-values" role="group" aria-label="常用線長">
-                <button type="button" data-length="700">短版 700 mm</button>
-                <button type="button" data-length="1200">鋪排 1,200 mm</button>
-              </div>
-              <p id="length-help" class="control-help">從起點走到終點的距離，最高可設定 5,000 mm（500 公分）。正式線長用三分鐘試描決定。</p>
-            </div>
 
-            <div class="range-control">
-              <div class="range-heading">
-                <span class="control-unit">每 100 mm 彎幾次</span>
-                <output id="density-value" for="density-range">4 次 / 100 mm</output>
+              <div class="orientation-row">
+                <span class="field-label">方向</span>
+                <div class="segmented" role="group" aria-label="紙張方向">
+                  <button type="button" class="segment-button is-active" data-orientation="portrait" aria-pressed="true">直式</button>
+                  <button type="button" class="segment-button" data-orientation="landscape" aria-pressed="false">橫式</button>
+                </div>
               </div>
-              <div class="quick-values density-options" role="group" aria-label="轉折密度">
-                <button type="button" data-density="3">較疏</button>
-                <button type="button" data-density="4">適中</button>
-                <button type="button" data-density="5">較密</button>
-              </div>
-              <p class="control-help">較疏會多留長線段，較密會有更多短轉折。折線合併後的轉折會更少。</p>
-            </div>
-            <div class="layout-actions">
-              <button id="reflow-button" class="button-primary" type="button">自動鋪滿紙面</button>
-              <button id="new-layout" class="button-secondary" type="button">換一組路徑</button>
-            </div>
-            <p id="layout-feedback" class="control-help" role="status">鋪滿會讓路徑走過更多區域。換一組會用相同設定試另一種走法。</p>
-          </section>
 
-          <details class="advanced-settings">
-            <summary><span class="advanced-icon" aria-hidden="true">＋</span> 進階路徑設定</summary>
+              <div class="range-control compact-range">
+                <div class="range-heading">
+                  <label for="margin-range">頁邊距</label>
+                  <output id="margin-value" for="margin-range">18 mm</output>
+                </div>
+                <input id="margin-range" aria-describedby="margin-help" type="range" min="5" max="50" step="1" value="18" />
+              </div>
+              <p id="margin-help" class="control-help">紙邊要留多少空白。加大後，可畫範圍會縮小。</p>
+              <p id="paper-dimensions" class="paper-dimension-note mono">353 × 500 mm · B3 ISO</p>
+            </div>
+          </details>
+
+          <details id="path-selection" class="control-section path-section control-fold" open>
+            <summary class="section-heading"><h2>要調整哪一張？</h2></summary>
+            <div class="control-fold-body">
+              <p class="control-fold-note">可以只調一張，也可以兩張一起調。</p>
+              <div class="condition-list">
+                <label class="condition-option">
+                  <input id="select-curve" type="checkbox" checked />
+                  <span class="condition-swatch curve-swatch" aria-hidden="true"></span>
+                  <span class="condition-copy"><strong>曲線</strong><small>平滑彎道</small></span>
+                  <span class="check-mark" aria-hidden="true">✓</span>
+                </label>
+                <label class="condition-option">
+                  <input id="select-polyline" type="checkbox" checked />
+                  <span class="condition-swatch polyline-swatch" aria-hidden="true"></span>
+                  <span class="condition-copy"><strong>折線</strong><small>明確轉角</small></span>
+                  <span class="check-mark" aria-hidden="true">✓</span>
+                </label>
+              </div>
+              <p id="selection-note" class="selection-note" aria-live="polite">調整共用設定時，兩張會一起更新。</p>
+            </div>
+          </details>
+
+          <details id="common-controls" class="control-section sliders-section control-fold" open>
+            <summary class="section-heading"><h2>線要多長、彎要多密？</h2></summary>
+            <div class="control-fold-body">
+
+              <div class="range-control length-control">
+                <div class="range-heading">
+                  <label for="length-number">目標線長</label>
+                  <div class="length-entry">
+                    <input id="length-number" class="number-control" type="number" min="300" max="5000" step="1" value="1200" aria-describedby="length-help" />
+                    <span>mm</span>
+                  </div>
+                  <output id="length-value" for="length-number length-range" hidden></output>
+                </div>
+                <input id="length-range" type="range" min="300" max="5000" step="1" value="1200" aria-label="目標線長，毫米" aria-describedby="length-help" />
+                <div class="quick-values" role="group" aria-label="常用線長">
+                  <button type="button" data-length="700">短版 700 mm</button>
+                  <button type="button" data-length="1200">鋪排 1,200 mm</button>
+                </div>
+                <p id="length-help" class="control-help">從起點走到終點的距離，最高可設定 5,000 mm（500 公分）。正式線長用三分鐘試描決定。</p>
+              </div>
+
+              <div class="range-control">
+                <div class="range-heading">
+                  <span class="control-unit">每 100 mm 彎幾次</span>
+                  <output id="density-value" for="density-range">4 次 / 100 mm</output>
+                </div>
+                <div class="quick-values density-options" role="group" aria-label="轉折密度">
+                  <button type="button" data-density="3">較疏</button>
+                  <button type="button" data-density="4">適中</button>
+                  <button type="button" data-density="5">較密</button>
+                </div>
+                <p class="control-help">較疏會多留長線段，較密會有更多短轉折。折線合併後的轉折會更少。</p>
+              </div>
+              <div class="layout-actions">
+                <button id="reflow-button" class="button-primary" type="button">自動鋪滿紙面</button>
+                <button id="new-layout" class="button-secondary" type="button">換一組路徑</button>
+              </div>
+              <p id="layout-feedback" class="control-help" role="status">鋪滿會讓路徑走過更多區域。換一組會用相同設定試另一種走法。</p>
+            </div>
+          </details>
+
+          <details id="advanced-path-settings" class="advanced-settings">
+            <summary><span class="advanced-icon" aria-hidden="true">＋</span> 進階路徑與交叉點設定</summary>
             <div class="advanced-body">
+              <div id="curve-crossing-control" class="range-control crossing-target-control">
+                <div class="range-heading">
+                  <label for="curve-crossing-target">曲線目標交叉點</label>
+                </div>
+                <input id="curve-crossing-target" class="number-control crossing-target-input" type="number" min="0" step="1" value="0" />
+              </div>
+              <div id="polyline-crossing-control" class="range-control crossing-target-control" hidden>
+                <div class="range-heading">
+                  <label for="polyline-crossing-target">折線目標交叉點</label>
+                </div>
+                <input id="polyline-crossing-target" class="number-control crossing-target-input" type="number" min="0" step="1" value="0" />
+              </div>
+              <p class="control-help crossing-help">只選一張時設定該張。兩張都勾選時，輸入值會套用到兩張。交叉是非相鄰線段真正穿越的次數。</p>
               <div class="range-control">
                 <div class="range-heading">
                   <label for="density-range">細調轉折密度</label>
@@ -241,7 +266,7 @@
             </div>
           </details>
 
-          <details class="advanced-settings">
+          <details id="line-spacing-settings" class="advanced-settings">
             <summary><span class="advanced-icon" aria-hidden="true">＋</span> 虛線與路段間距</summary>
             <div class="advanced-body">
               <div class="range-control">
@@ -295,7 +320,7 @@
 
           <div class="preview-note-row">
             <span class="preview-note-icon" aria-hidden="true">i</span>
-            <p>紙面分成 9 區，路徑在區內走過一段距離才算一區。</p>
+            <p>九格分布以各格約占 11.1% 為目標。勾選後可查看各格線長比例。</p>
             <label class="grid-toggle"><input id="show-grid" type="checkbox" /> 顯示九宮格</label>
             <span id="page-size-chip" class="page-size-chip mono">B3 · 353 × 500 mm</span>
           </div>

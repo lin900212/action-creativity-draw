@@ -1,6 +1,6 @@
 # Unity 路徑匯入與繪製說明
 
-目前工作台輸出 JSON `schemaVersion: "1.3"`。一個檔案同時包含曲線和折線，資料是毫米座標；`conditions.polyline.points` 和原有共用欄位仍保留。這份說明以 Unity 6.0 API 文件為參照，HTC VIVE Pro 的實際世界尺度與追蹤體驗仍要在裝置上校準。
+目前工作台輸出 JSON `schemaVersion: "1.4"`。一個檔案同時包含曲線和折線，資料是毫米座標；`conditions.polyline.points` 和原有共用欄位仍保留。新增的交叉目標與九宮格線長比例欄位為附加資訊，舊版路徑欄位仍可照原方式載入。這份說明以 Unity 6.0 API 文件為參照，HTC VIVE Pro 的實際世界尺度與追蹤體驗仍要在裝置上校準。
 
 ## 座標與尺寸
 
@@ -26,6 +26,10 @@ Vector3 ToPaperLocal(float xMm, float yMm) =>
 | `directionModel` | 16 方位生成資訊；`segmentHeadingDegrees` 是簡化後折線的精確方向角。 |
 | `actualLengthMm`、`actualTurnDensityPer100Mm` | 定稿的實測線長與轉折密度。 |
 | `minimumCenterlineSpacingMm`、`selfIntersectionCount` | 紙面安全檢查結果。若自交數大於 0 或線距小於共用設定，工作台會標出警告。 |
+| `targetCrossingCount`、`crossingTargetMet` | 此條件的預期交叉點數與是否達標。達標須符合指定數量、穿越角度與交叉前後的走向門檻，且沒有碰觸、重疊或共用交叉位置。 |
+| `nonCrossingContactCount`、`overlappingSegmentCount`、`sharedCrossingJunctionCount` | 分別表示非穿越碰觸、共線重疊，以及多條路徑支線共用同一交叉位置。這些幾何狀況都不符合目前的生成條件。 |
+| `paperCoverage.cellLengthSharesPercent` | 九宮格每格占可畫範圍內總線長的百分比，平均目標為每格約 11.1%。`outOfBoundsLengthMm` 另列超出可畫範圍的線長。 |
+| `paperCoverage.fineCellLengthSharesPercent` | 6 × 6 細格的線長比例，供檢查單一九宮格內的局部密集程度。 |
 | `startPointMm`、`directionArrowPointsMm` | 起點標記和方向箭頭的毫米座標。 |
 | `dashPattern` | 底線的線段長度、空隙、相位和每一節可見區間。 |
 | `points` | 繪製用的定稿座標與沿路距離。曲線是依最大 0.15 mm 弦高誤差取樣；折線包含每個簡化後的精確轉角。 |

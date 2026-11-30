@@ -20,6 +20,7 @@
     asymmetry: 20,
     turnAngle: 90,
     simplification: 25,
+    crossingTarget: 0,
   };
 
   const CURVE_SAMPLE_TOLERANCE_MM = 0.15;
@@ -74,6 +75,10 @@
     specificDescription: document.querySelector("#specific-description"),
     curveSpecific: document.querySelector("#curve-specific"),
     polylineSpecific: document.querySelector("#polyline-specific"),
+    crossingControls: {
+      curve: document.querySelector("#curve-crossing-control"),
+      polyline: document.querySelector("#polyline-crossing-control"),
+    },
     specificHint: document.querySelector("#specific-hint"),
     curveLength: document.querySelector("#curve-length-range"),
     waveHeight: document.querySelector("#wave-height-range"),
@@ -82,6 +87,10 @@
     angleControl: document.querySelector("#angle-control"),
     lengthNumber: document.querySelector("#length-number"),
     simplification: document.querySelector("#simplification-range"),
+    crossingInputs: {
+      curve: document.querySelector("#curve-crossing-target"),
+      polyline: document.querySelector("#polyline-crossing-target"),
+    },
     layoutFeedback: document.querySelector("#layout-feedback"),
     showGrid: document.querySelector("#show-grid"),
     minimumSpacing: document.querySelector("#minimum-spacing-range"),
@@ -223,6 +232,11 @@
 
     elements.curveSpecific.hidden = !state.selected.curve;
     elements.polylineSpecific.hidden = !state.selected.polyline;
+    for (const type of ["curve", "polyline"]) {
+      elements.crossingControls[type].hidden = !state.selected[type];
+      elements.crossingInputs[type].disabled = !state.selected[type];
+      elements.crossingInputs[type].value = String(state.parameters[type].crossingTarget ?? 0);
+    }
     elements.angleControl.hidden = !polylineOnly;
     elements.specificHint.hidden = !none;
     elements.specificSection.dataset.state = none ? "disabled" : specificType ? "active" : "paired";
@@ -333,36 +347,95 @@
 
   function measureCoverage(points) {
     const area = drawingArea();
-    const cellWidth = area.width / 3;
-    const cellHeight = area.height / 3;
     const lengths = Array(9).fill(0);
-
-    // Split each segment at the grid boundaries to measure only the part inside each cell.
+    const fineLengths = Array(36).fill(0);
+    let insideLength = 0;
+    let outsideLength = 0;
     for (let index = 1; index < points.length; index += 1) {
-      const [x, y] = points[index - 1];
-      const dx = points[index][0] - x;
-      const dy = points[index][1] - y;
-      const cuts = [0, 1];
-      for (let line = 0; line <= 3; line += 1) {
-        const tx = (area.x + line * cellWidth - x) / dx;
-        const ty = (area.y + line * cellHeight - y) / dy;
-        if (tx > 0 && tx < 1) cuts.push(tx);
-        if (ty > 0 && ty < 1) cuts.push(ty);
-      }
-      cuts.sort((first, second) => first - second);
-      const length = Math.hypot(dx, dy);
-      for (let cut = 1; cut < cuts.length; cut += 1) {
-        const middle = (cuts[cut - 1] + cuts[cut]) / 2;
-        const column = Math.floor((x + dx * middle - area.x) / cellWidth);
-        const row = Math.floor((y + dy * middle - area.y) / cellHeight);
-        if (column >= 0 && column < 3 && row >= 0 && row < 3) {
-          lengths[row * 3 + column] += (cuts[cut] - cuts[cut - 1]) * length;
-        }
-      }
+      const start = points[index - 1];
+      const end = points[index];
+      const measured = measureSegmentCells(start, end, area, 3);
+      const fine = measureSegmentCells(start, end, area, 6);
+      for (let cell = 0; cell < lengths.length; cell += 1) lengths[cell] += measured.lengths[cell];
+      for (let cell = 0; cell < fineLengths.length; cell += 1) fineLengths[cell] += fine.lengths[cell];
+      insideLength += measured.insideLength;
+      outsideLength += measured.outsideLength;
     }
-    const minimumMm = Math.min(18, Math.min(cellWidth, cellHeight) * 0.3);
+    const minimumMm = Math.min(18, Math.min(area.width / 3, area.height / 3) * 0.3);
     const visited = lengths.map((length) => length >= minimumMm);
-    return { lengths, minimumMm, visited, count: visited.filter(Boolean).length };
+    const cellShares = lengths.map((length) => insideLength > 0 ? length / insideLength : 0);
+    const fineCellShares = fineLengths.map((length) => insideLength > 0 ? length / insideLength : 0);
+    const targetShare = 1 / 9;
+    const meanAbsoluteError = cellShares.reduce((sum, share) => sum + Math.abs(share - targetShare), 0) / 9;
+    const fineTargetShare = 1 / 36;
+    const fineMeanAbsoluteError = fineCellShares.reduce((sum, share) => sum + Math.abs(share - fineTargetShare), 0) / 36;
+    return {
+      lengths,
+      fineLengths,
+      minimumMm,
+      visited,
+      count: visited.filter(Boolean).length,
+      insideLength,
+      outsideLength,
+      cellShares,
+      fineCellShares,
+      targetShare,
+      meanAbsoluteError,
+      fineMeanAbsoluteError,
+      maximumCellShare: Math.max(...cellShares),
+      maximumFineCellShare: Math.max(...fineCellShares),
+    };
+  }
+
+  function measureSegmentCells(start, end, area, divisions) {
+    const deltaX = end[0] - start[0];
+    const deltaY = end[1] - start[1];
+    const length = Math.hypot(deltaX, deltaY);
+    if (length === 0) return { lengths: Array(divisions ** 2).fill(0), insideLength: 0, outsideLength: 0 };
+
+    let enter = 0;
+    let leave = 1;
+    for (const [origin, delta, minimum, maximum] of [
+      [start[0], deltaX, area.x, area.x + area.width],
+      [start[1], deltaY, area.y, area.y + area.height],
+    ]) {
+      if (Math.abs(delta) < 1e-12) {
+        if (origin < minimum || origin > maximum) {
+          return { lengths: Array(divisions ** 2).fill(0), insideLength: 0, outsideLength: length };
+        }
+        continue;
+      }
+      const first = (minimum - origin) / delta;
+      const second = (maximum - origin) / delta;
+      enter = Math.max(enter, Math.min(first, second));
+      leave = Math.min(leave, Math.max(first, second));
+      if (enter >= leave) return { lengths: Array(divisions ** 2).fill(0), insideLength: 0, outsideLength: length };
+    }
+
+    const cuts = [enter, leave];
+    for (let line = 1; line < divisions; line += 1) {
+      const x = area.x + area.width * line / divisions;
+      const y = area.y + area.height * line / divisions;
+      const vertical = (x - start[0]) / deltaX;
+      const horizontal = (y - start[1]) / deltaY;
+      if (vertical > enter && vertical < leave) cuts.push(vertical);
+      if (horizontal > enter && horizontal < leave) cuts.push(horizontal);
+    }
+    cuts.sort((first, second) => first - second);
+    const cellLengths = Array(divisions ** 2).fill(0);
+    for (let index = 1; index < cuts.length; index += 1) {
+      const first = cuts[index - 1];
+      const second = cuts[index];
+      if (second - first <= 1e-12) continue;
+      const middle = (first + second) / 2;
+      const x = start[0] + deltaX * middle;
+      const y = start[1] + deltaY * middle;
+      const column = Math.min(divisions - 1, Math.max(0, Math.floor((x - area.x) / area.width * divisions)));
+      const row = Math.min(divisions - 1, Math.max(0, Math.floor((y - area.y) / area.height * divisions)));
+      cellLengths[row * divisions + column] += (second - first) * length;
+    }
+    const insideLength = Math.max(0, leave - enter) * length;
+    return { lengths: cellLengths, insideLength, outsideLength: Math.max(0, length - insideLength) };
   }
 
   function distributeWithMinimum(total, weights, minimum) {
@@ -383,20 +456,29 @@
     [0, 3, 6, 7, 8, 5, 2, 1, 4],
   ];
 
-  function makeLayoutGuide(random) {
+  function makeLayoutGuide(random, targetLength, crossingTarget) {
     const area = drawingArea();
     const inset = Math.min(18, Math.max(8, state.paper.margin * 0.7), area.width / 4, area.height / 4);
-    const waypoints = coverageOrders[Math.floor(random() * coverageOrders.length)].map((cell) => [
+    const waypointCells = coverageOrders[Math.floor(random() * coverageOrders.length)];
+    const waypoints = waypointCells.map((cell) => [
       ((cell % 3) + 0.3 + random() * 0.4) * area.width / 3 - inset,
       (Math.floor(cell / 3) + 0.3 + random() * 0.4) * area.height / 3 - inset,
     ]);
     return {
       waypoints,
+      waypointCells,
       arrivalRadius: Math.min(38, Math.min(area.width, area.height) * 0.11),
       min: 3 - inset,
       maxX: area.width - inset - 3,
       maxY: area.height - inset - 3,
       pull: 2.8 + random() * 2.8,
+      targetLength,
+      crossingTarget,
+      crossings: [],
+      cellLengths: Array(9).fill(0),
+      fineCellLengths: Array(36).fill(0),
+      insideLength: 0,
+      localArea: { x: 0, y: 0, width: area.width, height: area.height },
     };
   }
 
@@ -420,9 +502,7 @@
       return weight * spatialWeight(sector);
     });
     const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
-    if (totalWeight <= 1e-12) {
-      return available[weights.reduce((bestIndex, weight, index) => weight > weights[bestIndex] ? index : bestIndex, 0)];
-    }
+    if (totalWeight <= 1e-12) return null;
     let marker = random() * totalWeight;
     for (let index = 0; index < available.length; index += 1) {
       marker -= weights[index];
@@ -431,7 +511,7 @@
     return available[available.length - 1];
   }
 
-  function buildTurnHeadings(turnCount, segmentLengths, random, targetAngle, angleVariation, minimumSpacing, adjacentRouteDistance, guide) {
+  function buildTurnHeadings(turnCount, segmentLengths, random, targetAngle, angleVariation, minimumSpacing, adjacentRouteDistance, guide, strictCrossingSpacing = false) {
     // Anchor the first move toward the interior; later moves can use all 16 sectors.
     const headings = [1 + Math.floor(random() * 3)];
     const targetSteps = Math.max(1, Math.min(8, Math.round(targetAngle / DEGREES_PER_SECTOR)));
@@ -441,6 +521,11 @@
     const firstAngle = headings[0] * DEGREES_PER_SECTOR * Math.PI / 180;
     vertices.push([Math.cos(firstAngle) * segmentLengths[0], Math.sin(firstAngle) * segmentLengths[0]]);
     cumulativeDistances.push(segmentLengths[0]);
+    const firstCoverage = measureSegmentCells(vertices[0], vertices[1], guide.localArea, 3);
+    firstCoverage.lengths.forEach((length, index) => { guide.cellLengths[index] += length; });
+    const firstFineCoverage = measureSegmentCells(vertices[0], vertices[1], guide.localArea, 6);
+    firstFineCoverage.lengths.forEach((length, index) => { guide.fineCellLengths[index] += length; });
+    guide.insideLength += firstCoverage.insideLength;
     let waypointIndex = 0;
     let targetStartDistance = 0;
     let targetBudget = distance(vertices[0], guide.waypoints[0]) * 2 + 25;
@@ -449,8 +534,21 @@
       const start = vertices[vertices.length - 1];
       const segmentLength = segmentLengths[segmentIndex];
       const geometryBySector = new Map();
+      const candidateDetails = new Map();
       const traveled = cumulativeDistances[segmentIndex];
       let waypoint = guide.waypoints[waypointIndex];
+      const remainingLength = guide.targetLength - traveled;
+      while (waypoint && waypointIndex < guide.waypoints.length - 1
+        && remainingLength > Math.max(segmentLength * 2, guide.targetLength * 0.25)) {
+        const destinationCell = guide.waypointCells[waypointIndex];
+        const cellBudget = guide.targetLength / 9;
+        const currentCellLength = guide.cellLengths[destinationCell];
+        if (currentCellLength <= Math.max(cellBudget * 1.25, (guide.insideLength / 9) * 1.4)) break;
+        waypointIndex += 1;
+        waypoint = guide.waypoints[waypointIndex];
+        targetStartDistance = traveled;
+        targetBudget = distance(start, waypoint) * 2.1 + 40;
+      }
       if (waypoint && (distance(start, waypoint) <= guide.arrivalRadius || traveled - targetStartDistance > targetBudget)) {
         waypointIndex += 1;
         waypoint = guide.waypoints[waypointIndex];
@@ -462,43 +560,109 @@
         const angle = sector * DEGREES_PER_SECTOR * Math.PI / 180;
         const end = [start[0] + Math.cos(angle) * segmentLength, start[1] + Math.sin(angle) * segmentLength];
         const localCrossings = [];
+        let overlapCount = 0;
         let clearance = Infinity;
+        let violatesSpacing = false;
 
         for (let oldSegment = 0; oldSegment < segmentIndex - 1; oldSegment += 1) {
           const routeGap = cumulativeDistances[segmentIndex] - cumulativeDistances[oldSegment + 1];
+          if (routeGap < adjacentRouteDistance) continue;
           const oldStart = vertices[oldSegment];
           const oldEnd = vertices[oldSegment + 1];
           if (Math.max(start[0], end[0]) + minimumSpacing < Math.min(oldStart[0], oldEnd[0])
             || Math.max(oldStart[0], oldEnd[0]) + minimumSpacing < Math.min(start[0], end[0])
             || Math.max(start[1], end[1]) + minimumSpacing < Math.min(oldStart[1], oldEnd[1])
             || Math.max(oldStart[1], oldEnd[1]) + minimumSpacing < Math.min(start[1], end[1])) continue;
-          const intersection = segmentIntersectionPoint(start, end, oldStart, oldEnd);
-          if (intersection) {
-            if (localCrossings.every((known) => distance(known, intersection) > 4)) localCrossings.push(intersection);
+          const relation = segmentRelation(start, end, oldStart, oldEnd);
+          if (relation?.kind === "overlap") {
+            overlapCount += 1;
             continue;
           }
-          if (routeGap < adjacentRouteDistance) continue;
+          if (relation) {
+            const oldSegmentLength = cumulativeDistances[oldSegment + 1] - cumulativeDistances[oldSegment];
+            const event = {
+              point: relation.point,
+              routeDistances: [
+                cumulativeDistances[oldSegment] + relation.secondAmount * oldSegmentLength,
+                cumulativeDistances[segmentIndex] + relation.firstAmount * segmentLength,
+              ],
+            };
+            const isNewEvent = guide.crossings.every((known) => distance(known.point, event.point) > 0.02
+              || Math.abs(known.routeDistances[0] - event.routeDistances[0]) > 0.02
+              || Math.abs(known.routeDistances[1] - event.routeDistances[1]) > 0.02)
+              && localCrossings.every((known) => distance(known.point, event.point) > 0.02
+                || Math.abs(known.routeDistances[0] - event.routeDistances[0]) > 0.02
+                || Math.abs(known.routeDistances[1] - event.routeDistances[1]) > 0.02);
+            if (isNewEvent) localCrossings.push(event);
+            continue;
+          }
           const nearest = closestSegments(start, end, oldStart, oldEnd);
-          const crossingNeighborhood = Math.max(2, minimumSpacing * 0.5);
-          if (localCrossings.some((point) => distance(point, nearest.midpoint) < crossingNeighborhood)) continue;
+          const oldSegmentLength = cumulativeDistances[oldSegment + 1] - cumulativeDistances[oldSegment];
+          const nearestOldDistance = cumulativeDistances[oldSegment] + nearest.secondAmount * oldSegmentLength;
+          const nearestNewDistance = cumulativeDistances[segmentIndex] + nearest.firstAmount * segmentLength;
+          const crossingNeighborhood = Math.max(state.lineWidth * 2, state.minimumSpacing * 0.5);
+          const isRequestedCrossingBranch = [...guide.crossings, ...localCrossings]
+            .slice(0, Math.max(0, guide.crossingTarget))
+            .some((event) => Math.abs(nearestOldDistance - event.routeDistances[0]) <= crossingNeighborhood
+              && Math.abs(nearestNewDistance - event.routeDistances[1]) <= crossingNeighborhood);
+          if (isRequestedCrossingBranch) continue;
           clearance = Math.min(clearance, nearest.distance);
+          if (strictCrossingSpacing && nearest.distance < state.minimumSpacing * 1.25) {
+            violatesSpacing = true;
+          }
         }
 
-        const spatialWeight = localCrossings.length > 0
-          ? 0.000001
+        const projectedCrossings = guide.crossings.length + localCrossings.length;
+        const crossingsNeeded = Math.max(0, guide.crossingTarget - guide.crossings.length);
+        const remainingSegments = turnCount - segmentIndex;
+        const crossingWeight = projectedCrossings > guide.crossingTarget
+          ? strictCrossingSpacing ? 0 : 0.000001
+          : localCrossings.length > 0
+            ? 3.5
+            : crossingsNeeded > remainingSegments
+              ? 0.000001
+              : 1;
+        const spatialWeight = overlapCount > 0 || violatesSpacing
+          ? 0
           : Number.isFinite(clearance)
             ? clearance < minimumSpacing
               ? 0.018 + 0.2 * (clearance / Math.max(1, minimumSpacing)) ** 3
               : 0.82 + 0.18 * Math.min(1, (clearance - minimumSpacing) / Math.max(1, minimumSpacing))
             : 1;
         geometryBySector.set(sector, end);
+        const cellIncrement = measureSegmentCells(start, end, guide.localArea, 3);
+        const projectedCells = guide.cellLengths.map((length, index) => length + cellIncrement.lengths[index]);
+        const projectedInside = guide.insideLength + cellIncrement.insideLength;
+        const projectedMean = projectedInside / 9;
+        const projectedImbalance = projectedCells.reduce((sum, length) => sum + (length - projectedMean) ** 2, 0);
+        const previousMean = guide.insideLength / 9;
+        const previousImbalance = guide.cellLengths.reduce((sum, length) => sum + (length - previousMean) ** 2, 0);
+        const fineCellIncrement = measureSegmentCells(start, end, guide.localArea, 6);
+        const projectedFineCells = guide.fineCellLengths.map((length, index) => length + fineCellIncrement.lengths[index]);
+        const projectedFineImbalance = projectedFineCells.reduce((sum, length) =>
+          sum + (length - (projectedInside / 36)) ** 2, 0);
+        const previousFineImbalance = guide.fineCellLengths.reduce((sum, length) =>
+          sum + (length - (guide.insideLength / 36)) ** 2, 0);
+        const coarseBalanceWeight = Math.exp(Math.max(-4, Math.min(2,
+          (previousImbalance - projectedImbalance) / Math.max(1, segmentLength ** 2) * 2.5)));
+        const fineBalanceWeight = Math.exp(Math.max(-3, Math.min(1.5,
+          (previousFineImbalance - projectedFineImbalance) / Math.max(1, segmentLength ** 2) * 1.5)));
+        const balanceWeight = coarseBalanceWeight * fineBalanceWeight;
+        candidateDetails.set(sector, { crossings: localCrossings, cellIncrement, fineCellIncrement });
         const outside = end[0] < guide.min || end[1] < guide.min || end[0] > guide.maxX || end[1] > guide.maxY;
         const progress = waypoint ? (distance(start, waypoint) - distance(end, waypoint)) / segmentLength : 0;
-        return spatialWeight * (outside ? 0.000001 : 1) * Math.exp(guide.pull * progress);
+        return spatialWeight * crossingWeight * balanceWeight
+          * (outside ? 0.000001 : 1) * Math.exp(guide.pull * progress);
       });
+      if (nextHeading === null) return null;
       headings.push(nextHeading);
       vertices.push(geometryBySector.get(nextHeading));
       cumulativeDistances.push(cumulativeDistances[segmentIndex] + segmentLength);
+      const selected = candidateDetails.get(nextHeading);
+      selected.cellIncrement.lengths.forEach((length, index) => { guide.cellLengths[index] += length; });
+      selected.fineCellIncrement.lengths.forEach((length, index) => { guide.fineCellLengths[index] += length; });
+      guide.insideLength += selected.cellIncrement.insideLength;
+      guide.crossings.push(...selected.crossings);
     }
 
     return headings;
@@ -547,7 +711,7 @@
     return vertices;
   }
 
-  function samplePolylineRun(vertices, startIndex, endIndex, progress) {
+  function samplePolylineRun(vertices, startIndex, endIndex, progress, cumulativeDistances) {
     const lengths = [];
     let total = 0;
     for (let index = startIndex; index < endIndex; index += 1) {
@@ -567,6 +731,7 @@
         return {
           point: [start[0] + (end[0] - start[0]) * local, start[1] + (end[1] - start[1]) * local],
           normal: [-tangent[1], tangent[0]],
+          routeDistance: cumulativeDistances[index] + length * local,
         };
       }
       remaining -= length;
@@ -580,6 +745,10 @@
     }
 
     const controls = [{ point: vertices[0], sourceIndex: 0 }];
+    const cumulativeDistances = [0];
+    for (let index = 1; index < vertices.length; index += 1) {
+      cumulativeDistances.push(cumulativeDistances[index - 1] + distance(vertices[index - 1], vertices[index]));
+    }
     let maximumEffectiveWaveHeight = 0;
     let runStart = 0;
     const lowTurnThreshold = 22.5 * Math.PI / 180;
@@ -590,24 +759,38 @@
       for (let index = runStart; index < endIndex; index += 1) runLength += distance(vertices[index], vertices[index + 1]);
       const hasMultipleEdges = endIndex - runStart >= 2;
       const longSingleEdge = endIndex - runStart === 1 && runLength >= curveLength * 2.2;
-      const addWave = runLength >= Math.max(24, curveLength * 0.8) && (hasMultipleEdges || longSingleEdge);
+      const wavelength = Math.max(curveLength * 2, 32);
+      const addWave = runLength >= wavelength && (hasMultipleEdges || longSingleEdge);
 
       if (addWave) {
         const safeAmplitude = Math.min(waveHeight, runLength * 0.12, state.minimumSpacing * 0.25);
-        const wavelength = Math.max(curveLength * 2, 32);
         const cycles = Math.max(1, Math.round(runLength / wavelength));
         const divisions = cycles * 4;
         const side = runStart % 2 === 0 ? 1 : -1;
         for (let step = 1; step < divisions; step += 1) {
           const progress = step / divisions;
-          const base = samplePolylineRun(vertices, runStart, endIndex, progress);
-          const offset = side * safeAmplitude * Math.sin(progress * cycles * Math.PI * 2);
+          const base = samplePolylineRun(vertices, runStart, endIndex, progress, cumulativeDistances);
+          const wave = Math.sin(progress * cycles * Math.PI * 2);
+          let localClearance = Infinity;
+          for (let segmentIndex = 0; segmentIndex < vertices.length - 1; segmentIndex += 1) {
+            const segmentStartDistance = cumulativeDistances[segmentIndex];
+            const segmentEndDistance = cumulativeDistances[segmentIndex + 1];
+            const routeGap = Math.max(segmentStartDistance - base.routeDistance, base.routeDistance - segmentEndDistance, 0);
+            if (routeGap < routeSpacingExclusion("curve")) continue;
+            const nearest = closestPointOnSegment(base.point, vertices[segmentIndex], vertices[segmentIndex + 1]);
+            localClearance = Math.min(localClearance, distance(base.point, nearest));
+          }
+          const clearanceAllowance = Number.isFinite(localClearance)
+            ? Math.max(0, localClearance - state.minimumSpacing)
+            : safeAmplitude;
+          const effectiveAmplitude = Math.min(safeAmplitude, clearanceAllowance);
+          const offset = side * effectiveAmplitude * wave;
           controls.push({
             point: [base.point[0] + base.normal[0] * offset, base.point[1] + base.normal[1] * offset],
             sourceIndex: null,
           });
+          maximumEffectiveWaveHeight = Math.max(maximumEffectiveWaveHeight, Math.abs(offset));
         }
-        maximumEffectiveWaveHeight = Math.max(maximumEffectiveWaveHeight, safeAmplitude);
       } else {
         for (let index = runStart + 1; index < endIndex; index += 1) {
           controls.push({ point: vertices[index], sourceIndex: index });
@@ -630,9 +813,23 @@
     return { controls, effectiveWaveHeightMm: maximumEffectiveWaveHeight };
   }
 
-  function makeCurveSegments(vertices, curveLength, asymmetry, waveHeight) {
+  function makeCurveSegments(vertices, curveLength, asymmetry, waveHeight, spacingConflicts = []) {
     if (vertices.length < 2) return { segments: [], effectiveWaveHeightMm: 0 };
     const expanded = makeCurveControlVertices(vertices, curveLength, waveHeight);
+    if (spacingConflicts.length && vertices.length > 2) {
+      const controls = expanded.controls;
+      // Add knots along chords near measured close passes to contain spline
+      // overshoot while keeping the original anchors and C2 continuity.
+      expanded.controls = controls.flatMap((control, index) => {
+        const next = controls[index + 1];
+        if (!next || distance(control.point, next.point) < state.minimumSpacing) return [control];
+        const nearConflict = spacingConflicts.some((point) => distance(point,
+          closestPointOnSegment(point, control.point, next.point)) < state.minimumSpacing);
+        if (!nearConflict) return [control];
+        const midpoint = control.point.map((value, axis) => (value + next.point[axis]) / 2);
+        return [control, { point: midpoint, sourceIndex: null }];
+      });
+    }
     const splineVertices = expanded.controls.map(({ point }) => point);
     if (splineVertices.length < 2) return { segments: [], effectiveWaveHeightMm: expanded.effectiveWaveHeightMm };
     if (vertices.length < 3) {
@@ -766,8 +963,8 @@
     return points;
   }
 
-  function makeCurveGeometry(vertices, curveLength, asymmetry, waveHeight) {
-    const { segments, effectiveWaveHeightMm } = makeCurveSegments(vertices, curveLength, asymmetry, waveHeight);
+  function makeCurveGeometry(vertices, curveLength, asymmetry, waveHeight, spacingConflicts) {
+    const { segments, effectiveWaveHeightMm } = makeCurveSegments(vertices, curveLength, asymmetry, waveHeight, spacingConflicts);
     const points = [];
     for (const segment of segments) {
       const samples = flattenBezier(segment.controlPoints);
@@ -849,6 +1046,10 @@
 
     const sourceTurnCount = nodes.length - 2;
     const target = Math.round(sourceTurnCount * parameters.simplification / 100);
+    const crossingTarget = parameters.crossingTarget ?? 0;
+    const originalAnalysis = crossingTarget > 0
+      ? analyzeGeometry(source, state.minimumSpacing, routeSpacingExclusion("polyline"), crossingTarget)
+      : null;
     const deviationLimit = 6 + parameters.simplification * 0.22;
     const lossLimit = geometryLength(source) * Math.min(0.12, parameters.simplification * 0.004);
     let removed = 0;
@@ -880,6 +1081,17 @@
           || (right < points.length - 1 && nodes[right].keep && turnDegrees(points[left], points[right], points[right + 1]) < 60)) return false;
         if (!replacementFits(points, index, count)) return false;
         const updated = [...points.slice(0, index), ...points.slice(index + count)];
+        if (originalAnalysis) {
+          const analysis = analyzeGeometry(updated, state.minimumSpacing, routeSpacingExclusion("polyline"), crossingTarget);
+          if (analysis.intersections !== originalAnalysis.intersections
+            || analysis.contactCount > originalAnalysis.contactCount
+            || analysis.overlapCount > originalAnalysis.overlapCount
+            || analysis.junctionCount > originalAnalysis.junctionCount
+            || crossingQualityViolationCount(analysis, crossingTarget)
+              > crossingQualityViolationCount(originalAnalysis, crossingTarget)
+            || originalAnalysis.intersectionPoints.some((point, index) =>
+              distance(point, analysis.intersectionPoints[index]) > 0.02)) return false;
+        }
         return measureCoverage(updated).count >= coverage;
       });
       if (!choice) break;
@@ -938,23 +1150,251 @@
         && closestSegments(start, end, otherStart, otherEnd).distance < state.minimumSpacing);
   }
 
-  function createCandidate(type, parameters, attempt) {
+  function makeBalancedLongRoute(targetLength, crossingTarget, attempt) {
+    if (targetLength < 2400 || targetLength > 5000 || crossingTarget > 0) return null;
+    const area = drawingArea();
+    const sweepHorizontal = area.width >= area.height;
+    const sweepLength = Math.max(area.width, area.height);
+    const crossLength = Math.min(area.width, area.height);
+    const edgeInset = Math.max(state.minimumSpacing, state.lineWidth * 2);
+    const random = createRandom(seedForAttempt(state.seed, attempt));
+    const waveSign = random() < 0.5 ? -1 : 1;
+    const requestedWave = state.parameters.curve.waveHeight ?? 0;
+    const baseAmplitude = Math.min(requestedWave, state.minimumSpacing * 0.25);
+    const targetPolylineLength = targetLength * 0.994;
+    let layout = null;
+
+    for (let laneCount = 6; laneCount <= 24; laneCount += 1) {
+      const firstLane = edgeInset + (waveSign < 0 ? baseAmplitude : 0);
+      const lastLane = crossLength - edgeInset - (waveSign > 0 ? baseAmplitude : 0);
+      const laneSpacing = (lastLane - firstLane) / (laneCount - 1);
+      const radius = laneSpacing / 2;
+      const maximumSweep = sweepLength - laneSpacing;
+      if (maximumSweep <= state.minimumSpacing * 2) continue;
+      const turnLength = Math.PI * radius;
+      const horizontalRun = (targetPolylineLength - (laneCount - 1) * turnLength) / laneCount;
+      if (horizontalRun <= state.minimumSpacing * 2 || horizontalRun > maximumSweep) continue;
+      const utilization = horizontalRun / maximumSweep;
+      if (!layout || utilization > layout.utilization) {
+        layout = { laneCount, firstLane, laneSpacing, radius, maximumSweep, horizontalRun, utilization };
+      }
+    }
+    if (!layout) return null;
+
+    const waveAmplitude = Math.min(baseAmplitude, layout.laneSpacing * 0.12);
+    const trim = (layout.maximumSweep - layout.horizontalRun) / 2;
+    const leftTangent = layout.radius + trim;
+    const rightTangent = leftTangent + layout.horizontalRun;
+    const wavelength = Math.max(state.parameters.curve.curveLength * 2, 32);
+    const cycleAdjustment = Math.floor(random() * 3) - 1;
+    const waveCycles = waveAmplitude > 0
+      ? Math.max(2, Math.round(layout.horizontalRun / wavelength) + cycleAdjustment)
+      : 0;
+    const forwardFirst = random() >= 0.5;
+    const vertices = [];
+    const append = (point) => {
+      const previous = vertices.at(-1);
+      if (!previous || distance(previous, point) > 1e-5) vertices.push(point);
+    };
+    const mapPoint = (along, across) => sweepHorizontal ? [along, across] : [across, along];
+
+    for (let lane = 0; lane < layout.laneCount; lane += 1) {
+      const across = layout.firstLane + lane * layout.laneSpacing;
+      const reverse = (lane % 2 === 1) !== forwardFirst;
+      const samples = waveCycles > 0 ? waveCycles * 12 : Math.max(2, Math.ceil(layout.horizontalRun / 12));
+      for (let index = lane === 0 ? 0 : 1; index <= samples; index += 1) {
+        const progress = index / samples;
+        const along = reverse
+          ? rightTangent - layout.horizontalRun * progress
+          : leftTangent + layout.horizontalRun * progress;
+        const physicalProgress = (along - leftTangent) / layout.horizontalRun;
+        const wave = waveCycles > 0
+          ? waveSign * waveAmplitude * (1 - Math.cos(2 * Math.PI * waveCycles * physicalProgress)) / 2
+          : 0;
+        append(mapPoint(along, across + wave));
+      }
+
+      if (lane === layout.laneCount - 1) continue;
+      const centerAcross = across + layout.laneSpacing / 2;
+      for (let index = 1; index <= 16; index += 1) {
+        const angle = -Math.PI / 2 + Math.PI * index / 16;
+        const sideAlong = reverse
+          ? leftTangent - layout.radius * Math.cos(angle)
+          : rightTangent + layout.radius * Math.cos(angle);
+        append(mapPoint(sideAlong, centerAcross + layout.radius * Math.sin(angle)));
+      }
+    }
+
+    const segmentHeadings = vertices.slice(1).map((point, index) => headingDegrees(vertices[index], point));
+    const headings = segmentHeadings.map((degrees) => ((Math.round(degrees / DEGREES_PER_SECTOR) % DIRECTION_SECTORS) + DIRECTION_SECTORS) % DIRECTION_SECTORS);
+    const turns = vertices.slice(1, -1)
+      .map((point, index) => turnDegrees(vertices[index], point, vertices[index + 2]))
+      .filter((angle) => angle >= 0.05);
+    return {
+      vertices,
+      headings,
+      turnCount: turns.length,
+      directionCount: new Set(headings).size,
+      directionSectors: [...new Set(headings)].sort((first, second) => first - second),
+      waveAmplitude,
+    };
+  }
+
+  function makePlannedCrossingRoute(targetLength, crossingTarget, attempt) {
+    if (crossingTarget < 1 || crossingTarget > 8) return null;
+    const source = crossingTarget === 1
+      ? [
+        [45, 100], [150, 100], [205, 100], [240, 135], [240, 210],
+        [205, 245], [150, 245], [150, 100], [150, 50], [95, 50], [55, 55],
+      ]
+      : makeMultiCrossingRoute(crossingTarget);
+    const sourceBounds = pathBounds(source);
+    const sourceLength = geometryLength(source);
+    const area = drawingArea();
+    const padding = Math.min(8, state.minimumSpacing * 0.5);
+    const maxScale = Math.min(
+      (area.width - padding * 2) / sourceBounds.width,
+      (area.height - padding * 2) / sourceBounds.height,
+    );
+    const scale = targetLength / sourceLength * (0.995 + createRandom(seedForAttempt(state.seed, attempt))() * 0.01);
+    if (scale < 0.9 || scale > Math.min(1.52, maxScale)) return null;
+
+    const random = createRandom(seedForAttempt(state.seed, attempt));
+    const rotation = Math.floor(random() * 4);
+    const reflectX = random() < 0.5 ? -1 : 1;
+    const reflectY = random() < 0.5 ? -1 : 1;
+    const centerX = (sourceBounds.minX + sourceBounds.maxX) / 2;
+    const centerY = (sourceBounds.minY + sourceBounds.maxY) / 2;
+    const local = source.map(([x, y]) => {
+      const reflectedX = (x - centerX) * scale * reflectX;
+      const reflectedY = (y - centerY) * scale * reflectY;
+      if (rotation === 1) return [-reflectedY, reflectedX];
+      if (rotation === 2) return [-reflectedX, -reflectedY];
+      if (rotation === 3) return [reflectedY, -reflectedX];
+      return [reflectedX, reflectedY];
+    });
+    const localBounds = pathBounds(local);
+    const offsetRangeX = area.width - localBounds.width - padding * 2;
+    const offsetRangeY = area.height - localBounds.height - padding * 2;
+    if (offsetRangeX < 0 || offsetRangeY < 0) return null;
+    const offsetX = area.x + padding + random() * offsetRangeX - localBounds.minX;
+    const offsetY = area.y + padding + random() * offsetRangeY - localBounds.minY;
+    const vertices = local.map(([x, y]) => [x + offsetX, y + offsetY]);
+    const headings = vertices.slice(1).map((point, index) => {
+      const degrees = headingDegrees(vertices[index], point);
+      return ((Math.round(degrees / DEGREES_PER_SECTOR) % DIRECTION_SECTORS) + DIRECTION_SECTORS) % DIRECTION_SECTORS;
+    });
+    const turns = vertices.slice(1, -1)
+      .map((point, index) => turnDegrees(vertices[index], point, vertices[index + 2]))
+      .filter((angle) => angle >= 0.05);
+    return {
+      vertices,
+      headings,
+      turnCount: turns.length,
+      directionCount: new Set(headings).size,
+      directionSectors: [...new Set(headings)].sort((first, second) => first - second),
+      plannedCrossingRoute: true,
+    };
+  }
+
+  function makeMultiCrossingRoute(crossingTarget) {
+    const left = 45;
+    const middle = 137.5;
+    const right = 230;
+    const rowSpacing = 48;
+    const firstRow = rowSpacing;
+    const lastRow = firstRow + (crossingTarget - 1) * rowSpacing;
+    const top = 0;
+    const bottom = lastRow + rowSpacing;
+    const points = [];
+    const append = (point) => {
+      const previous = points.at(-1);
+      if (!previous || distance(previous, point) > 1e-6) points.push(point);
+    };
+
+    for (let row = 0; row < crossingTarget; row += 1) {
+      const y = firstRow + row * rowSpacing;
+      const reverse = row % 2 === 1;
+      const startX = reverse ? right : left;
+      const endX = reverse ? left : right;
+      append([startX, y]);
+      for (let step = 1; step <= 12; step += 1) {
+        const progress = step / 12;
+        const along = startX + (endX - startX) * progress;
+        const wave = Math.sin(progress * Math.PI * 2) * Math.sin(progress * Math.PI * 4) * 3;
+        append([along, y + wave]);
+      }
+    }
+
+    const lastRowEndsLeft = crossingTarget % 2 === 0;
+    const returnSide = lastRowEndsLeft ? left : right;
+    append([returnSide, bottom]);
+    append([middle, bottom]);
+    const spineSteps = crossingTarget * 4 + 4;
+    for (let step = 1; step <= spineSteps; step += 1) {
+      const progress = step / spineSteps;
+      const y = bottom + (top - bottom) * progress;
+      const wave = Math.sin(progress * Math.PI * (crossingTarget + 1))
+        * Math.sin(progress * Math.PI * 2 * (crossingTarget + 1)) * 3;
+      append([middle + wave, y]);
+    }
+    return points;
+  }
+
+  function makeEmergencyCandidate(type, parameters, attempt = 0) {
+    const area = drawingArea();
+    const start = [area.x + 8, area.y + 8];
+    const length = Math.max(1, Math.min(parameters.targetLength, area.width - 16));
+    const vertices = [start, [start[0] + length, start[1]]];
+    const headings = [0];
+    const curveGeometry = type === "curve"
+      ? makeCurveGeometry(vertices, parameters.curveLength, parameters.asymmetry, 0)
+      : null;
+    return {
+      type,
+      seed: state.seed,
+      attempt,
+      targetTurnCount: Math.max(3, Math.round((parameters.targetLength * parameters.density) / 100)),
+      turnCount: 0,
+      headings,
+      directionCount: 1,
+      directionSectors: [0],
+      targetLength: parameters.targetLength,
+      requestedAmplitude: parameters.amplitude,
+      effectiveAmplitude: 0,
+      vertices,
+      points: curveGeometry?.points ?? vertices,
+      ...(curveGeometry && { curveSegments: curveGeometry.segments, effectiveWaveHeightMm: 0 }),
+      parameters: { ...parameters },
+    };
+  }
+
+  function createCandidate(type, parameters, attempt, strictCrossingSpacing = (parameters.crossingTarget ?? 0) > 0) {
     const random = createRandom(seedForAttempt(state.seed, attempt));
     const targetLength = parameters.targetLength;
     const targetTurnCount = Math.max(3, Math.round((targetLength * parameters.density) / 100));
     const targetAngle = type === "curve" ? 90 : parameters.turnAngle;
-    const allocation = makeSegmentLengths(parameters, random, targetTurnCount, targetLength);
+    const plannedCrossingRoute = makePlannedCrossingRoute(targetLength, parameters.crossingTarget ?? 0, attempt);
+    const balancedLongRoute = makeBalancedLongRoute(targetLength, parameters.crossingTarget ?? 0, attempt);
+    const reservedRoute = plannedCrossingRoute ?? balancedLongRoute;
+    const allocation = reservedRoute
+      ? { effectiveAmplitude: parameters.amplitude }
+      : makeSegmentLengths(parameters, random, targetTurnCount, targetLength);
     const adjacentRouteDistance = Math.max(state.lineWidth * 2, 12);
     const steeringSpacing = state.minimumSpacing + 12;
-    const guide = makeLayoutGuide(random);
-    const headings = buildTurnHeadings(targetTurnCount, allocation.lengths, random, targetAngle, parameters.amplitudeVariation, steeringSpacing, adjacentRouteDistance, guide);
+    const guide = makeLayoutGuide(random, targetLength, parameters.crossingTarget ?? 0);
+    const headings = reservedRoute?.headings
+      ?? buildTurnHeadings(targetTurnCount, allocation.lengths, random, targetAngle, parameters.amplitudeVariation,
+        steeringSpacing, adjacentRouteDistance, guide, strictCrossingSpacing);
+    if (!headings) return null;
     const turnAngles = headings.slice(1)
       .map((heading, index) => turnStepsBetween(headings[index], heading) * DEGREES_PER_SECTOR)
       .filter((angle) => angle > 0);
-    const turnCount = turnAngles.length;
-    const vertices = makeVertices(headings, allocation.lengths);
+    const turnCount = reservedRoute?.turnCount ?? turnAngles.length;
+    const vertices = reservedRoute?.vertices ?? makeVertices(headings, allocation.lengths);
     const curveGeometry = type === "curve"
-      ? makeCurveGeometry(vertices, parameters.curveLength, parameters.asymmetry, parameters.waveHeight)
+      ? makeCurveGeometry(vertices, parameters.curveLength, parameters.asymmetry,
+        reservedRoute ? 0 : parameters.waveHeight)
       : null;
     const points = curveGeometry?.points ?? vertices;
 
@@ -965,8 +1405,8 @@
       targetTurnCount,
       turnCount,
       headings,
-      directionCount: new Set(headings).size,
-      directionSectors: [...new Set(headings)].sort((first, second) => first - second),
+      directionCount: balancedLongRoute?.directionCount ?? new Set(headings).size,
+      directionSectors: balancedLongRoute?.directionSectors ?? [...new Set(headings)].sort((first, second) => first - second),
       targetLength,
       requestedAmplitude: parameters.amplitude,
       effectiveAmplitude: allocation.effectiveAmplitude,
@@ -974,14 +1414,17 @@
       points,
       ...(curveGeometry && {
         curveSegments: curveGeometry.segments,
-        effectiveWaveHeightMm: curveGeometry.effectiveWaveHeightMm,
+        effectiveWaveHeightMm: balancedLongRoute?.waveAmplitude ?? curveGeometry.effectiveWaveHeightMm,
       }),
       parameters: { ...parameters },
+      ...(balancedLongRoute && { balancedLongRoute: true }),
+      ...(plannedCrossingRoute && { plannedCrossingRoute: true }),
     };
   }
 
-  function smoothExistingLayout(layout, parameters) {
-    const curveGeometry = makeCurveGeometry(layout.vertices, parameters.curveLength, parameters.asymmetry, parameters.waveHeight);
+  function smoothExistingLayout(layout, parameters, spacingConflicts) {
+    const curveGeometry = makeCurveGeometry(layout.vertices, parameters.curveLength, parameters.asymmetry,
+      layout.balancedLongRoute || layout.plannedCrossingRoute ? 0 : parameters.waveHeight, spacingConflicts);
     return {
       ...layout,
       type: "curve",
@@ -990,6 +1433,7 @@
       points: curveGeometry.points,
       curveSegments: curveGeometry.segments,
       effectiveWaveHeightMm: curveGeometry.effectiveWaveHeightMm,
+      ...(layout.balancedLongRoute && { balancedLongRoute: true }),
     };
   }
 
@@ -1000,28 +1444,159 @@
       && point[1] <= Math.max(start[1], end[1]) + 1e-7;
   }
 
-  function segmentIntersectionPoint(a, b, c, d) {
+  function crossProduct(first, second) {
+    return first[0] * second[1] - first[1] * second[0];
+  }
+
+  function segmentRelation(a, b, c, d) {
     const firstVector = [b[0] - a[0], b[1] - a[1]];
     const secondVector = [d[0] - c[0], d[1] - c[1]];
     const offset = [c[0] - a[0], c[1] - a[1]];
-    const denominator = firstVector[0] * secondVector[1] - firstVector[1] * secondVector[0];
+    const denominator = crossProduct(firstVector, secondVector);
     const tolerance = 1e-8;
 
     if (Math.abs(denominator) > tolerance) {
-      const firstAmount = (offset[0] * secondVector[1] - offset[1] * secondVector[0]) / denominator;
-      const secondAmount = (offset[0] * firstVector[1] - offset[1] * firstVector[0]) / denominator;
+      const firstAmount = crossProduct(offset, secondVector) / denominator;
+      const secondAmount = crossProduct(offset, firstVector) / denominator;
       if (firstAmount < -tolerance || firstAmount > 1 + tolerance
         || secondAmount < -tolerance || secondAmount > 1 + tolerance) return null;
-      return [a[0] + firstAmount * firstVector[0], a[1] + firstAmount * firstVector[1]];
+      return {
+        kind: "point",
+        point: [a[0] + firstAmount * firstVector[0], a[1] + firstAmount * firstVector[1]],
+        firstAmount: Math.max(0, Math.min(1, firstAmount)),
+        secondAmount: Math.max(0, Math.min(1, secondAmount)),
+      };
     }
 
-    if (Math.abs(offset[0] * firstVector[1] - offset[1] * firstVector[0]) > tolerance) return null;
-    const shared = [a, b, c, d].filter((point) => onSegment(a, b, point) && onSegment(c, d, point));
-    if (shared.length === 0) return null;
+    if (Math.abs(crossProduct(offset, firstVector)) > tolerance) return null;
+    const dominantAxis = Math.abs(firstVector[0]) >= Math.abs(firstVector[1]) ? 0 : 1;
+    const firstLengthSquared = firstVector[0] ** 2 + firstVector[1] ** 2;
+    if (firstLengthSquared < tolerance) {
+      if (distance(a, c) > tolerance) return null;
+      return { kind: "touch", point: a, firstAmount: 0, secondAmount: 0 };
+    }
+    const firstAmountAtC = ((c[0] - a[0]) * firstVector[0] + (c[1] - a[1]) * firstVector[1]) / firstLengthSquared;
+    const firstAmountAtD = ((d[0] - a[0]) * firstVector[0] + (d[1] - a[1]) * firstVector[1]) / firstLengthSquared;
+    const overlapStart = Math.max(0, Math.min(firstAmountAtC, firstAmountAtD));
+    const overlapEnd = Math.min(1, Math.max(firstAmountAtC, firstAmountAtD));
+    if (overlapEnd < overlapStart - tolerance) return null;
+    const pointAt = (amount) => [a[0] + firstVector[0] * amount, a[1] + firstVector[1] * amount];
+    const start = pointAt(overlapStart);
+    const end = pointAt(overlapEnd);
+    const secondAxisLength = d[dominantAxis] - c[dominantAxis];
+    const secondAmount = (start[dominantAxis] - c[dominantAxis]) / (secondAxisLength || 1);
+    if (distance(start, end) <= tolerance) {
+      return { kind: "touch", point: start, firstAmount: overlapStart, secondAmount };
+    }
+    const firstAmount = (overlapStart + overlapEnd) / 2;
+    const point = [(start[0] + end[0]) / 2, (start[1] + end[1]) / 2];
+    const relativeToSecond = [point[0] - c[0], point[1] - c[1]];
+    const secondAmountAtMidpoint = Math.max(0, Math.min(1,
+      (relativeToSecond[0] * secondVector[0] + relativeToSecond[1] * secondVector[1])
+      / (secondVector[0] ** 2 + secondVector[1] ** 2)));
+    return {
+      kind: "overlap",
+      point,
+      start,
+      end,
+      firstAmount,
+      secondAmount: secondAmountAtMidpoint,
+    };
+  }
+
+  function segmentIntersectionPoint(a, b, c, d) {
+    return segmentRelation(a, b, c, d)?.point ?? null;
+  }
+
+  function pointAtPolylineDistance(points, cumulativeDistances, routeDistance) {
+    const clamped = Math.max(0, Math.min(cumulativeDistances.at(-1), routeDistance));
+    let low = 0;
+    let high = cumulativeDistances.length - 1;
+    while (low + 1 < high) {
+      const middle = Math.floor((low + high) / 2);
+      if (cumulativeDistances[middle] < clamped) low = middle;
+      else high = middle;
+    }
+    const segmentLength = cumulativeDistances[high] - cumulativeDistances[low];
+    const progress = segmentLength > 0 ? (clamped - cumulativeDistances[low]) / segmentLength : 0;
     return [
-      shared.reduce((sum, point) => sum + point[0], 0) / shared.length,
-      shared.reduce((sum, point) => sum + point[1], 0) / shared.length,
+      points[low][0] + (points[high][0] - points[low][0]) * progress,
+      points[low][1] + (points[high][1] - points[low][1]) * progress,
     ];
+  }
+
+  function vectorAngleDegrees(first, second) {
+    const firstLength = Math.hypot(first[0], first[1]);
+    const secondLength = Math.hypot(second[0], second[1]);
+    if (firstLength < 1e-9 || secondLength < 1e-9) return 180;
+    const cosine = Math.max(-1, Math.min(1,
+      (first[0] * second[0] + first[1] * second[1]) / (firstLength * secondLength)));
+    return Math.acos(cosine) * 180 / Math.PI;
+  }
+
+  function measureCrossingDiagnostics(points, cumulativeDistances, crossings) {
+    const routeLength = cumulativeDistances.at(-1) ?? 0;
+    const sample = 6;
+    const diagnostics = crossings.map((event) => {
+      const visits = event.routeDistances;
+      const accessDistance = Math.min(...visits.flatMap((visit) => [visit, routeLength - visit]));
+      if (accessDistance < sample * 3) {
+        return { angleDegrees: 0, approachDepartureTurnDegrees: 180, accessDistanceMm: accessDistance };
+      }
+      const branchVectors = visits.map((visit) => {
+        const before = pointAtPolylineDistance(points, cumulativeDistances, visit - sample);
+        const after = pointAtPolylineDistance(points, cumulativeDistances, visit + sample);
+        return [after[0] - before[0], after[1] - before[1]];
+      });
+      const cosine = Math.abs(branchVectors[0][0] * branchVectors[1][0] + branchVectors[0][1] * branchVectors[1][1])
+        / (Math.hypot(...branchVectors[0]) * Math.hypot(...branchVectors[1]) || 1);
+      const angleDegrees = Math.acos(Math.max(-1, Math.min(1, cosine))) * 180 / Math.PI;
+      let approachDepartureTurnDegrees = 0;
+      for (const visit of visits) {
+        const positions = [visit - sample * 3, visit - sample * 2, visit - sample, visit,
+          visit + sample, visit + sample * 2, visit + sample * 3];
+        const localPoints = positions.map((atDistance) => pointAtPolylineDistance(points, cumulativeDistances, atDistance));
+        for (let index = 1; index < localPoints.length - 1; index += 1) {
+          const incoming = [localPoints[index][0] - localPoints[index - 1][0], localPoints[index][1] - localPoints[index - 1][1]];
+          const outgoing = [localPoints[index + 1][0] - localPoints[index][0], localPoints[index + 1][1] - localPoints[index][1]];
+          approachDepartureTurnDegrees = Math.max(approachDepartureTurnDegrees, vectorAngleDegrees(incoming, outgoing));
+        }
+      }
+      return {
+        angleDegrees: roundNumber(angleDegrees, 2),
+        approachDepartureTurnDegrees: roundNumber(approachDepartureTurnDegrees, 2),
+        accessDistanceMm: roundNumber(accessDistance, 2),
+      };
+    });
+    return diagnostics;
+  }
+
+  function crossingQualityViolationCount(analysis, crossingTarget) {
+    return analysis.crossingDiagnostics.slice(0, crossingTarget).filter((event) => event.angleDegrees < 65
+      || event.approachDepartureTurnDegrees > 30
+      || event.accessDistanceMm < 18).length;
+  }
+
+  function crossingTargetMet(analysis, crossingTarget) {
+    return analysis.intersections === crossingTarget
+      && crossingQualityViolationCount(analysis, crossingTarget) === 0
+      && analysis.contactCount === 0 && analysis.overlapCount === 0 && analysis.junctionCount === 0;
+  }
+
+  function routePassesThrough(points, cumulativeDistances, routeDistance, otherRouteDistance) {
+    const routeLength = cumulativeDistances.at(-1);
+    const step = Math.min(0.75, routeDistance, routeLength - routeDistance, otherRouteDistance, routeLength - otherRouteDistance);
+    if (step < 0.02) return false;
+    const before = pointAtPolylineDistance(points, cumulativeDistances, routeDistance - step);
+    const after = pointAtPolylineDistance(points, cumulativeDistances, routeDistance + step);
+    const otherBefore = pointAtPolylineDistance(points, cumulativeDistances, otherRouteDistance - step);
+    const otherAfter = pointAtPolylineDistance(points, cumulativeDistances, otherRouteDistance + step);
+    const direction = [otherAfter[0] - otherBefore[0], otherAfter[1] - otherBefore[1]];
+    const firstSide = crossProduct(direction, [before[0] - (otherBefore[0] + otherAfter[0]) / 2,
+      before[1] - (otherBefore[1] + otherAfter[1]) / 2]);
+    const secondSide = crossProduct(direction, [after[0] - (otherBefore[0] + otherAfter[0]) / 2,
+      after[1] - (otherBefore[1] + otherAfter[1]) / 2]);
+    return firstSide * secondSide < -1e-8;
   }
 
   function closestPointOnSegment(point, start, end) {
@@ -1035,33 +1610,59 @@
   }
 
   function closestSegments(firstStart, firstEnd, secondStart, secondEnd) {
+    const relation = segmentRelation(firstStart, firstEnd, secondStart, secondEnd);
+    if (relation) {
+      return {
+        firstPoint: relation.point,
+        secondPoint: relation.point,
+        firstAmount: relation.firstAmount,
+        secondAmount: relation.secondAmount,
+        distance: 0,
+        midpoint: relation.point,
+      };
+    }
+    const project = (point, start, end) => {
+      const dx = end[0] - start[0];
+      const dy = end[1] - start[1];
+      const lengthSquared = dx * dx + dy * dy;
+      return lengthSquared === 0 ? 0 : Math.max(0, Math.min(1,
+        ((point[0] - start[0]) * dx + (point[1] - start[1]) * dy) / lengthSquared));
+    };
     const options = [
-      [firstStart, closestPointOnSegment(firstStart, secondStart, secondEnd)],
-      [firstEnd, closestPointOnSegment(firstEnd, secondStart, secondEnd)],
-      [closestPointOnSegment(secondStart, firstStart, firstEnd), secondStart],
-      [closestPointOnSegment(secondEnd, firstStart, firstEnd), secondEnd],
+      { firstPoint: firstStart, secondPoint: closestPointOnSegment(firstStart, secondStart, secondEnd), firstAmount: 0 },
+      { firstPoint: firstEnd, secondPoint: closestPointOnSegment(firstEnd, secondStart, secondEnd), firstAmount: 1 },
+      { firstPoint: closestPointOnSegment(secondStart, firstStart, firstEnd), secondPoint: secondStart, secondAmount: 0 },
+      { firstPoint: closestPointOnSegment(secondEnd, firstStart, firstEnd), secondPoint: secondEnd, secondAmount: 1 },
     ];
+    for (const option of options) {
+      option.firstAmount ??= project(option.firstPoint, firstStart, firstEnd);
+      option.secondAmount ??= project(option.secondPoint, secondStart, secondEnd);
+      option.distance = distance(option.firstPoint, option.secondPoint);
+      option.midpoint = [(option.firstPoint[0] + option.secondPoint[0]) / 2,
+        (option.firstPoint[1] + option.secondPoint[1]) / 2];
+    }
     let nearest = options[0];
-    let nearestDistance = distance(nearest[0], nearest[1]);
     for (let index = 1; index < options.length; index += 1) {
-      const candidateDistance = distance(options[index][0], options[index][1]);
-      if (candidateDistance < nearestDistance) {
+      const candidateDistance = options[index].distance;
+      if (candidateDistance < nearest.distance) {
         nearest = options[index];
-        nearestDistance = candidateDistance;
       }
     }
-    return {
-      distance: nearestDistance,
-      midpoint: [(nearest[0][0] + nearest[1][0]) / 2, (nearest[0][1] + nearest[1][1]) / 2],
-    };
+    return nearest;
   }
 
-  function analyzeGeometry(points, minimumSpacing, adjacentRouteDistance) {
-    const intersectionPoints = [];
-    const intersectionPairs = new Set();
+  function analyzeGeometry(points, minimumSpacing, adjacentRouteDistance, crossingTarget = 0) {
+    const candidateEvents = [];
+    const overlapEvents = [];
     let minimumDistance = Infinity;
     const conflictPoints = [];
-    const conflictLimit = Math.max(1, minimumSpacing);
+    const recordSpacing = ({ distance: clearance, midpoint }) => {
+      minimumDistance = Math.min(minimumDistance, clearance);
+      if (clearance < minimumSpacing - 1e-7 && conflictPoints.length < 10
+        && conflictPoints.every((known) => distance(known, midpoint) > 8)) {
+        conflictPoints.push(midpoint);
+      }
+    };
     const cumulativeDistances = [0];
     const segmentBounds = [];
     for (let index = 1; index < points.length; index += 1) {
@@ -1069,6 +1670,22 @@
       const [endX, endY] = points[index];
       cumulativeDistances.push(cumulativeDistances[index - 1] + Math.hypot(endX - startX, endY - startY));
       segmentBounds.push([Math.min(startX, endX), Math.max(startX, endX), Math.min(startY, endY), Math.max(startY, endY)]);
+    }
+
+    for (let index = 1; index < points.length - 1; index += 1) {
+      const relation = segmentRelation(points[index - 1], points[index], points[index], points[index + 1]);
+      if (relation?.kind !== "overlap") continue;
+      const firstLength = cumulativeDistances[index] - cumulativeDistances[index - 1];
+      const secondLength = cumulativeDistances[index + 1] - cumulativeDistances[index];
+      overlapEvents.push({
+        point: relation.point,
+        routeDistances: [
+          cumulativeDistances[index - 1] + firstLength * relation.firstAmount,
+          cumulativeDistances[index] + secondLength * relation.secondAmount,
+        ],
+        pairs: new Set([`${index - 1}:${index}`]),
+      });
+      recordSpacing({ distance: 0, midpoint: relation.point });
     }
 
     for (let firstIndex = 0; firstIndex < points.length - 1; firstIndex += 1) {
@@ -1082,13 +1699,67 @@
           || otherMinY > maxY + epsilon || otherMaxY < minY - epsilon) continue;
         const secondStart = points[secondIndex];
         const secondEnd = points[secondIndex + 1];
-        const intersection = segmentIntersectionPoint(firstStart, firstEnd, secondStart, secondEnd);
-        if (intersection) {
-          intersectionPairs.add(`${firstIndex}:${secondIndex}`);
-          if (intersectionPoints.every((known) => distance(known, intersection) > 4)) intersectionPoints.push(intersection);
+        const relation = segmentRelation(firstStart, firstEnd, secondStart, secondEnd);
+        if (!relation) continue;
+        const firstSegmentLength = cumulativeDistances[firstIndex + 1] - cumulativeDistances[firstIndex];
+        const secondSegmentLength = cumulativeDistances[secondIndex + 1] - cumulativeDistances[secondIndex];
+        const event = {
+          point: relation.point,
+          routeDistances: [
+            cumulativeDistances[firstIndex] + relation.firstAmount * firstSegmentLength,
+            cumulativeDistances[secondIndex] + relation.secondAmount * secondSegmentLength,
+          ],
+          pairs: new Set([`${firstIndex}:${secondIndex}`]),
+        };
+        if (relation.kind === "overlap") {
+          const existing = overlapEvents.find((known) => distance(known.point, event.point) <= 0.02
+            && Math.abs(known.routeDistances[0] - event.routeDistances[0]) <= 0.02
+            && Math.abs(known.routeDistances[1] - event.routeDistances[1]) <= 0.02);
+          if (existing) existing.pairs.add(`${firstIndex}:${secondIndex}`);
+          else overlapEvents.push(event);
+          continue;
+        }
+        const existing = candidateEvents.find((known) => distance(known.point, event.point) <= 0.02
+          && Math.abs(known.routeDistances[0] - event.routeDistances[0]) <= 0.02
+          && Math.abs(known.routeDistances[1] - event.routeDistances[1]) <= 0.02);
+        if (existing) existing.pairs.add(`${firstIndex}:${secondIndex}`);
+        else candidateEvents.push(event);
+      }
+    }
+
+    const crossings = [];
+    const contacts = [];
+    for (const event of candidateEvents) {
+      const [firstDistance, secondDistance] = event.routeDistances;
+      const crosses = routePassesThrough(points, cumulativeDistances, firstDistance, secondDistance)
+        && routePassesThrough(points, cumulativeDistances, secondDistance, firstDistance);
+      (crosses ? crossings : contacts).push(event);
+    }
+    crossings.sort((first, second) => first.routeDistances[0] - second.routeDistances[0]);
+    const crossingDiagnostics = measureCrossingDiagnostics(points, cumulativeDistances, crossings);
+    const spacingExceptions = crossings.slice(0, crossingTarget).map((event, index) => {
+      const { angleDegrees, approachDepartureTurnDegrees } = crossingDiagnostics[index];
+      // At an oblique crossing, perpendicular clearance grows more slowly than arc length.
+      const angle = Math.max(65, angleDegrees - approachDepartureTurnDegrees) * Math.PI / 180;
+      const radius = Math.max(state.lineWidth * 2, minimumSpacing / Math.sin(angle));
+      return { routeDistances: event.routeDistances, radius };
+    });
+
+    let junctionCount = 0;
+    const junctionEvents = new Set();
+    for (let firstIndex = 0; firstIndex < crossings.length; firstIndex += 1) {
+      for (let secondIndex = firstIndex + 1; secondIndex < crossings.length; secondIndex += 1) {
+        const first = crossings[firstIndex];
+        const second = crossings[secondIndex];
+        const sharesRouteVisit = first.routeDistances.some((firstDistance) =>
+          second.routeDistances.some((secondDistance) => Math.abs(firstDistance - secondDistance) <= 0.02));
+        if (sharesRouteVisit && distance(first.point, second.point) <= 0.02) {
+          junctionEvents.add(firstIndex);
+          junctionEvents.add(secondIndex);
         }
       }
     }
+    if (junctionEvents.size > 0) junctionCount = 1;
 
     for (let firstIndex = 0; firstIndex < points.length - 1; firstIndex += 1) {
       const firstStart = points[firstIndex];
@@ -1100,22 +1771,92 @@
         const [otherMinX, otherMaxX, otherMinY, otherMaxY] = segmentBounds[secondIndex];
         const gapX = Math.max(0, otherMinX - maxX, minX - otherMaxX);
         const gapY = Math.max(0, otherMinY - maxY, minY - otherMaxY);
-        const searchRadius = Math.max(minimumDistance, conflictLimit);
-        if (gapX * gapX + gapY * gapY > searchRadius * searchRadius) continue;
-        if (intersectionPairs.size > 0 && intersectionPairs.has(`${firstIndex}:${secondIndex}`)) continue;
+        if (gapX * gapX + gapY * gapY >= minimumDistance * minimumDistance) continue;
         const secondStart = points[secondIndex];
         const secondEnd = points[secondIndex + 1];
-        const nearest = closestSegments(firstStart, firstEnd, secondStart, secondEnd);
-        const crossingNeighborhood = Math.max(2, minimumSpacing * 0.5);
-        if (intersectionPoints.some((point) => distance(point, nearest.midpoint) < crossingNeighborhood)) continue;
-        if (nearest.distance < minimumDistance) minimumDistance = nearest.distance;
-        if (nearest.distance < conflictLimit && conflictPoints.length < 10) {
-          if (conflictPoints.every((known) => distance(known, nearest.midpoint) > 8)) conflictPoints.push(nearest.midpoint);
+        const firstRouteStart = cumulativeDistances[firstIndex];
+        const secondRouteStart = cumulativeDistances[secondIndex];
+        const eligibleCrossings = spacingExceptions.filter(({ routeDistances: [firstVisit, secondVisit], radius }) => {
+          return firstRouteStart <= firstVisit + radius
+            && cumulativeDistances[firstIndex + 1] >= firstVisit - radius
+            && secondRouteStart <= secondVisit + radius
+            && cumulativeDistances[secondIndex + 1] >= secondVisit - radius;
+        });
+        if (eligibleCrossings.length === 0) {
+          recordSpacing(closestSegments(firstStart, firstEnd, secondStart, secondEnd));
+          continue;
+        }
+        const firstSegmentLength = cumulativeDistances[firstIndex + 1] - firstRouteStart;
+        const secondSegmentLength = cumulativeDistances[secondIndex + 1] - secondRouteStart;
+        const firstCuts = [0, 1];
+        const secondCuts = [0, 1];
+        eligibleCrossings.forEach(({ routeDistances: [firstVisit, secondVisit], radius }) => {
+          for (const [cuts, routeStart, routeLength, visit] of [
+            [firstCuts, firstRouteStart, firstSegmentLength, firstVisit],
+            [secondCuts, secondRouteStart, secondSegmentLength, secondVisit],
+          ]) {
+            const start = Math.max(routeStart, visit - radius);
+            const end = Math.min(routeStart + routeLength, visit + radius);
+            if (end <= start) continue;
+            cuts.push((start - routeStart) / routeLength, (end - routeStart) / routeLength);
+          }
+        });
+        const uniqueCuts = (cuts) => [...new Set(cuts)].sort((first, second) => first - second);
+        const firstIntervals = uniqueCuts(firstCuts);
+        const secondIntervals = uniqueCuts(secondCuts);
+        for (let firstPart = 1; firstPart < firstIntervals.length; firstPart += 1) {
+          const firstFrom = firstIntervals[firstPart - 1];
+          const firstTo = firstIntervals[firstPart];
+          if (firstTo - firstFrom <= 1e-10) continue;
+          const firstMiddle = firstRouteStart + (firstFrom + firstTo) * firstSegmentLength / 2;
+          const firstPartStart = [
+            firstStart[0] + (firstEnd[0] - firstStart[0]) * firstFrom,
+            firstStart[1] + (firstEnd[1] - firstStart[1]) * firstFrom,
+          ];
+          const firstPartEnd = [
+            firstStart[0] + (firstEnd[0] - firstStart[0]) * firstTo,
+            firstStart[1] + (firstEnd[1] - firstStart[1]) * firstTo,
+          ];
+          for (let secondPart = 1; secondPart < secondIntervals.length; secondPart += 1) {
+            const secondFrom = secondIntervals[secondPart - 1];
+            const secondTo = secondIntervals[secondPart];
+            if (secondTo - secondFrom <= 1e-10) continue;
+            const secondMiddle = secondRouteStart + (secondFrom + secondTo) * secondSegmentLength / 2;
+            const isExempt = eligibleCrossings.some((event) =>
+              Math.abs(firstMiddle - event.routeDistances[0]) <= event.radius
+              && Math.abs(secondMiddle - event.routeDistances[1]) <= event.radius);
+            if (isExempt) continue;
+            const secondPartStart = [
+              secondStart[0] + (secondEnd[0] - secondStart[0]) * secondFrom,
+              secondStart[1] + (secondEnd[1] - secondStart[1]) * secondFrom,
+            ];
+            const secondPartEnd = [
+              secondStart[0] + (secondEnd[0] - secondStart[0]) * secondTo,
+              secondStart[1] + (secondEnd[1] - secondStart[1]) * secondTo,
+            ];
+            recordSpacing(closestSegments(firstPartStart, firstPartEnd, secondPartStart, secondPartEnd));
+          }
         }
       }
     }
 
-    return { intersections: intersectionPoints.length, intersectionPoints, minimumDistance, conflictPoints };
+    if (Math.abs(minimumDistance - minimumSpacing) < 1e-7) minimumDistance = minimumSpacing;
+    const crossingPoints = crossings.map((event) => event.point);
+    const crossingSegmentPairs = new Set(crossings.flatMap((event) => [...event.pairs]));
+    return {
+      intersections: crossings.length,
+      crossingEvents: crossings.map((event) => ({ point: event.point, routeDistances: event.routeDistances })),
+      crossingDiagnostics,
+      intersectionPoints: crossingPoints,
+      crossingSegmentPairs,
+      contactCount: contacts.length,
+      contactPoints: contacts.map((event) => event.point),
+      overlapCount: overlapEvents.length,
+      overlapPoints: overlapEvents.map((event) => event.point),
+      junctionCount,
+      minimumDistance,
+      conflictPoints,
+    };
   }
 
   function translateToPaper(candidate, sharedOffset = null) {
@@ -1144,7 +1885,7 @@
     // The control vertices provide a fast candidate estimate; final geometry is measured after selection.
     // Score the same centerline that the user will preview and export. Spline
     // overshoot and inserted S bends can create close passes between guide points.
-    const analysis = analyzeGeometry(points, state.minimumSpacing, adjacentRouteDistance);
+    const analysis = analyzeGeometry(points, state.minimumSpacing, adjacentRouteDistance, candidate.parameters.crossingTarget ?? 0);
     const sampleDistancesMm = [0];
     for (let index = 1; index < points.length; index += 1) {
       sampleDistancesMm.push(sampleDistancesMm[index - 1] + distance(points[index - 1], points[index]));
@@ -1158,6 +1899,7 @@
       bounds: translatedBounds,
       fits: fits && withinPage,
       analysis,
+      coverage: measureCoverage(points),
       actualLength: geometryLength(points),
       ...(candidate.type === "curve" && {
         curveDiagnostics: {
@@ -1171,17 +1913,36 @@
 
   function scoreCandidate(candidate) {
     const parameters = candidate.parameters;
+    const coverage = candidate.coverage ?? measureCoverage(candidate.points);
     const spacingOkay = !Number.isFinite(candidate.analysis.minimumDistance)
       || candidate.analysis.minimumDistance >= state.minimumSpacing;
     const crossingCount = candidate.analysis.intersections;
-    const crossingScore = crossingCount === 0 ? 360 : -2400 - crossingCount * 600;
+    const crossingTarget = parameters.crossingTarget ?? 0;
+    const crossingDifference = Math.abs(crossingCount - crossingTarget);
+    const crossingQualityOkay = crossingQualityViolationCount(candidate.analysis, crossingTarget) === 0;
+    const noOverlaps = (candidate.analysis.overlapCount ?? 0) === 0;
+    const noContacts = (candidate.analysis.contactCount ?? 0) === 0;
+    const noJunctions = (candidate.analysis.junctionCount ?? 0) === 0;
+    const inBounds = candidate.fits && coverage.outsideLength <= 0.01;
+    const constraintFailures = [
+      crossingDifference > 0,
+      !crossingQualityOkay,
+      !noOverlaps,
+      !noContacts,
+      !noJunctions,
+      !spacingOkay,
+      !inBounds,
+    ].filter(Boolean).length;
     const area = drawingArea();
-    const coverage = candidate.coverage ?? measureCoverage(candidate.points);
     const spreadScore = Math.min(1, candidate.bounds.width / area.width) * 24
       + Math.min(1, candidate.bounds.height / area.height) * 24
       + coverage.count * 45
       + coverage.lengths.reduce((total, length) => total + Math.min(length / (coverage.minimumMm * 3), 1), 0) * 12;
     const completeCoverageBonus = coverage.count === 9 ? 80 : 0;
+    const gridBalancePenalty = coverage.meanAbsoluteError * 2600
+      + Math.max(0, coverage.maximumCellShare - coverage.targetShare) * 2800
+      + coverage.fineMeanAbsoluteError * 700
+      + Math.max(0, coverage.maximumFineCellShare - 1 / 36) * 550;
     const clearance = candidate.analysis.minimumDistance - state.minimumSpacing;
     const spacingScore = Number.isFinite(clearance)
       ? clearance >= 0
@@ -1194,33 +1955,46 @@
       return difference > DIRECTION_SECTORS / 2 ? difference - DIRECTION_SECTORS : difference;
     });
     const turnVariety = new Set(signedTurns).size;
-    const lengthDifference = candidate.fixedLayout ? 0 : Math.abs(candidate.actualLength - parameters.targetLength);
+    const lengthDifference = Math.abs(candidate.actualLength - parameters.targetLength);
     const lowCurvatureRun = candidate.type === "curve"
       ? candidate.curveDiagnostics?.maximumLowCurvatureRunMm ?? 0
       : 0;
     const lowCurvaturePenalty = Math.max(0, lowCurvatureRun - 9) * 120;
-    return (candidate.fits ? 900 : -450)
-      + crossingScore
+    const continuity = candidate.curveDiagnostics?.continuity;
+    const curveShapePenalty = continuity
+      ? Math.max(0, continuity.maximumJoinPositionGapMm - 0.01) * 5000
+        + Math.max(0, continuity.maximumTangentMismatchDegrees - 0.5) * 100
+        + Math.max(0, continuity.maximumCurvatureJumpPerMm - 0.001) * 1000
+        + continuity.degenerateJoinCount * 1000
+      : 0;
+    return -constraintFailures * 100000
+      - crossingDifference * 10000
+      - (candidate.analysis.overlapCount ?? 0) * 1000
+      - (candidate.analysis.contactCount ?? 0) * 500
+      - (candidate.analysis.junctionCount ?? 0) * 1000
+      - (Number.isFinite(clearance) ? Math.max(0, -clearance) * 100 : 0)
+      - coverage.outsideLength * 200
+      + (candidate.fits ? 900 : -450)
       + (spacingOkay ? 45 : 0)
       + candidate.directionCount * 4
       + turnVariety * 2
       + spreadScore
       + completeCoverageBonus
       + spacingScore
+      - gridBalancePenalty
       - Math.abs(density - parameters.density) * 26
       - Math.max(0, lengthDifference - parameters.targetLength * 0.025) * 0.3
-      - lowCurvaturePenalty;
+      - lowCurvaturePenalty
+      - curveShapePenalty;
   }
 
   function routeSpacingExclusion(type) {
-    return type === "curve"
-      ? Math.max(state.lineWidth * 2, state.minimumSpacing * 1.25)
-      : Math.max(state.lineWidth * 2, 2);
+    return Math.max(state.lineWidth * 2, state.minimumSpacing * 1.25);
   }
 
   function measureFinalGeometry(path) {
     path.points = path.points.map(([x, y]) => [roundNumber(x, 3), roundNumber(y, 3)]);
-    path.analysis = analyzeGeometry(path.points, state.minimumSpacing, routeSpacingExclusion(path.type));
+    path.analysis = analyzeGeometry(path.points, state.minimumSpacing, routeSpacingExclusion(path.type), path.parameters.crossingTarget ?? 0);
     path.actualLength = geometryLength(path.points);
     path.sampleDistancesMm = [0];
     for (let index = 1; index < path.points.length; index += 1) {
@@ -1343,9 +2117,52 @@
     };
   }
 
+  function candidateConstraintMetrics(candidate) {
+    const coverage = candidate.coverage ?? measureCoverage(candidate.points);
+    const analysis = candidate.analysis;
+    const crossingDifference = Math.abs((analysis?.intersections ?? 0) - (candidate.parameters.crossingTarget ?? 0));
+    const crossingQualityViolations = crossingQualityViolationCount(analysis, candidate.parameters.crossingTarget ?? 0);
+    const overlapCount = analysis?.overlapCount ?? 0;
+    const contactCount = analysis?.contactCount ?? 0;
+    const junctionCount = analysis?.junctionCount ?? 0;
+    const spacingDeficit = Number.isFinite(analysis?.minimumDistance)
+      ? Math.max(0, state.minimumSpacing - analysis.minimumDistance)
+      : 0;
+    const outsideLength = coverage.outsideLength ?? 0;
+    return {
+      eventViolations: crossingDifference + crossingQualityViolations + overlapCount + contactCount + junctionCount,
+      spacingSeverity: spacingDeficit / Math.max(1, state.minimumSpacing),
+      boundarySeverity: Number(!candidate.fits) + outsideLength / Math.max(1, Math.min(state.paper.width, state.paper.height)),
+    };
+  }
+
+  function compareRankedCandidates(first, second) {
+    const pathsFor = (candidate) => candidate.curve && candidate.polyline
+      ? [candidate.curve, candidate.polyline]
+      : [candidate];
+    const rank = (candidate) => pathsFor(candidate).reduce((total, path) => {
+      const metrics = candidateConstraintMetrics(path);
+      return {
+        eventViolations: total.eventViolations + metrics.eventViolations,
+        spacingSeverity: total.spacingSeverity + metrics.spacingSeverity,
+        boundarySeverity: total.boundarySeverity + metrics.boundarySeverity,
+      };
+    }, { eventViolations: 0, spacingSeverity: 0, boundarySeverity: 0 });
+    const firstRank = rank(first.candidate);
+    const secondRank = rank(second.candidate);
+    if (firstRank.eventViolations !== secondRank.eventViolations) return firstRank.eventViolations - secondRank.eventViolations;
+    if (Math.abs(firstRank.spacingSeverity - secondRank.spacingSeverity) > 1e-9) {
+      return firstRank.spacingSeverity - secondRank.spacingSeverity;
+    }
+    if (Math.abs(firstRank.boundarySeverity - secondRank.boundarySeverity) > 1e-9) {
+      return firstRank.boundarySeverity - secondRank.boundarySeverity;
+    }
+    return second.score - first.score;
+  }
+
   function retainTopCandidates(shortlist, candidate, score, capacity = 8) {
     shortlist.push({ candidate, score });
-    shortlist.sort((first, second) => second.score - first.score);
+    shortlist.sort(compareRankedCandidates);
     if (shortlist.length > capacity) shortlist.pop();
   }
 
@@ -1357,7 +2174,10 @@
     // A wider pool is needed because a curve can bow into the gap between two
     // otherwise safe guide segments. Reserve twice as many attempts for reflow.
     const longestTarget = Math.max(0, ...types.map((type) => state.parameters[type].targetLength));
-    const count = fullSearch ? 336 : longestTarget >= 1200 ? 252 : 168;
+    const requestedCrossings = Math.max(0, ...types.map((type) => state.parameters[type].crossingTarget ?? 0));
+    const count = longestTarget >= 2400
+      ? requestedCrossings > 0 ? fullSearch ? 96 : 48 : fullSearch ? 96 : 48
+      : requestedCrossings > 0 ? fullSearch ? 512 : 336 : fullSearch ? 336 : longestTarget >= 1200 ? 252 : 168;
     return [...new Set([...previousAttempts, ...Array.from({ length: count }, (_, index) => index)])];
   }
 
@@ -1366,51 +2186,79 @@
     return !fullSearch && previous?.seed === state.seed && previous.attempt === attempt ? 44 : 0;
   }
 
+  function candidateAttempts(types, fullSearch) {
+    const attempts = layoutAttempts(types, fullSearch);
+    const longestTarget = Math.max(0, ...types.map((type) => state.parameters[type].targetLength));
+    if (longestTarget >= 2400) return attempts.slice(0, fullSearch ? 16 : 8);
+    return attempts;
+  }
+
   function finishCandidate(candidate) {
-    return measureFinalGeometry(candidate.type === "polyline"
-      ? simplifyPolyline(candidate, candidate.parameters)
-      : candidate);
+    if (candidate.type === "polyline") return measureFinalGeometry(simplifyPolyline(candidate, candidate.parameters));
+    const curve = measureFinalGeometry(candidate);
+    if (curve.analysis.minimumDistance >= state.minimumSpacing || curve.analysis.conflictPoints.length === 0) return curve;
+
+    const refined = measureFinalGeometry(smoothExistingLayout(curve, curve.parameters, curve.analysis.conflictPoints));
+    const originalRank = { candidate: curve, score: scoreCandidate(curve) };
+    const refinedRank = { candidate: refined, score: scoreCandidate(refined) };
+    return refined.analysis.minimumDistance > curve.analysis.minimumDistance
+      && compareRankedCandidates(refinedRank, originalRank) < 0 ? refined : curve;
   }
 
   function buildPath(type, fullSearch) {
     const shortlist = [];
+    const capacity = (state.parameters[type].crossingTarget ?? 0) > 0 ? 24 : 12;
 
-    for (const attempt of layoutAttempts([type], fullSearch)) {
-      const candidate = translateToPaper(createCandidate(type, state.parameters[type], attempt));
-      retainTopCandidates(shortlist, candidate, scoreCandidate(candidate) + layoutContinuity(type, attempt, fullSearch), 12);
+    for (const attempt of candidateAttempts([type], fullSearch)) {
+      const rawCandidate = createCandidate(type, state.parameters[type], attempt);
+      if (!rawCandidate) continue;
+      const candidate = translateToPaper(rawCandidate);
+      retainTopCandidates(shortlist, candidate, scoreCandidate(candidate) + layoutContinuity(type, attempt, fullSearch), capacity);
     }
 
-    let best = shortlist[0].candidate;
-    let bestScore = -Infinity;
+    if (shortlist.length === 0 && (state.parameters[type].crossingTarget ?? 0) > 0) {
+      for (const attempt of layoutAttempts([type], fullSearch)) {
+        const rawCandidate = createCandidate(type, state.parameters[type], attempt, false);
+        if (!rawCandidate) continue;
+        const candidate = translateToPaper(rawCandidate);
+        retainTopCandidates(shortlist, candidate, scoreCandidate(candidate), capacity);
+      }
+    }
+
+    let best = null;
     shortlist.forEach(({ candidate: base }) => {
       const candidate = finishCandidate(base);
       const score = scoreCandidate(candidate) + layoutContinuity(type, candidate.attempt, fullSearch);
-      if (score > bestScore) {
-        best = candidate;
-        bestScore = score;
+      const ranked = { candidate, score };
+      if (!best || compareRankedCandidates(ranked, best) < 0) {
+        best = ranked;
       }
     });
-    return best;
+    return best?.candidate ?? finishCandidate(translateToPaper(makeEmergencyCandidate(type, state.parameters[type])));
   }
 
   function buildPairedPaths(fullSearch) {
     const shortlist = [];
     const { curve, polyline } = state.parameters;
-    const sameSettings = Object.keys(rangeDefinitions).every((key) => curve[key] === polyline[key]);
+    const capacity = Math.max(curve.crossingTarget ?? 0, polyline.crossingTarget ?? 0) > 0 ? 24 : 12;
+    const sameSettings = Object.keys(rangeDefinitions).every((key) => curve[key] === polyline[key])
+      && (curve.crossingTarget ?? 0) === (polyline.crossingTarget ?? 0);
 
-    for (const attempt of layoutAttempts(["curve", "polyline"], fullSearch)) {
+    for (const attempt of candidateAttempts(["curve", "polyline"], fullSearch)) {
       const polylineCandidate = createCandidate("polyline", polyline, attempt);
+      if (!polylineCandidate) continue;
       const curveCandidate = sameSettings
         ? smoothExistingLayout(polylineCandidate, curve)
         : createCandidate("curve", curve, attempt);
+      if (!curveCandidate) continue;
       let sharedOffset = null;
       if (sameSettings) {
         const combinedBounds = pathBounds([...curveCandidate.points, ...polylineCandidate.points]);
         const area = drawingArea();
         const startInset = Math.min(18, Math.max(8, state.paper.margin * 0.7), area.width / 4, area.height / 4);
         sharedOffset = {
-          x: Math.max(area.x + startInset, area.x - combinedBounds.minX),
-          y: Math.max(area.y + startInset, area.y - combinedBounds.minY),
+          x: Math.max(area.x + startInset - curveCandidate.points[0][0], area.x - combinedBounds.minX),
+          y: Math.max(area.y + startInset - curveCandidate.points[0][1], area.y - combinedBounds.minY),
         };
       }
       const pair = {
@@ -1419,23 +2267,25 @@
       };
       const score = scoreCandidate(pair.curve) + scoreCandidate(pair.polyline)
         + layoutContinuity("curve", attempt, fullSearch) + layoutContinuity("polyline", attempt, fullSearch);
-      retainTopCandidates(shortlist, pair, score, 12);
+      retainTopCandidates(shortlist, pair, score, capacity);
     }
 
-    let bestPair = shortlist[0].candidate;
-    let bestScore = -Infinity;
+    let bestPair = null;
     shortlist.forEach(({ candidate: base }) => {
       const candidate = { curve: finishCandidate(base.curve), polyline: finishCandidate(base.polyline) };
       const score = scoreCandidate(candidate.curve) + scoreCandidate(candidate.polyline)
         + layoutContinuity("curve", candidate.curve.attempt, fullSearch)
         + layoutContinuity("polyline", candidate.polyline.attempt, fullSearch)
         + Math.min(candidate.curve.coverage.count, candidate.polyline.coverage.count) * 30;
-      if (score > bestScore) {
-        bestPair = candidate;
-        bestScore = score;
+      const ranked = { candidate, score };
+      if (!bestPair || compareRankedCandidates(ranked, bestPair) < 0) {
+        bestPair = ranked;
       }
     });
-    return bestPair;
+    return bestPair?.candidate ?? {
+      curve: buildPath("curve", fullSearch),
+      polyline: buildPath("polyline", fullSearch),
+    };
   }
 
   function refreshPathIssues(path) {
@@ -1448,12 +2298,30 @@
       && bounds.minY >= margin
       && bounds.maxY <= state.paper.height - margin;
     path.issues = [];
-    if (!path.fits) path.issues.push("紅線超出可畫範圍。可按「自動鋪滿紙面」、縮短路徑或換大張紙");
-    if (path.analysis.minimumDistance < state.minimumSpacing) {
-      path.issues.push(`最近的兩段只隔 ${formatNumber(path.analysis.minimumDistance, 1)} mm，低於設定的 ${state.minimumSpacing} mm。可換一組路徑或選「較疏」`);
+    const crossingTarget = path.parameters.crossingTarget ?? 0;
+    const constraintIssues = [];
+    if (path.analysis.intersections !== crossingTarget) {
+      constraintIssues.push(`交叉點 ${path.analysis.intersections}／目標 ${crossingTarget}`);
     }
-    if (path.analysis.intersections > 0) {
-      path.issues.push(`有 ${path.analysis.intersections} 個交叉點。可換一組路徑、縮短路徑或換大張紙`);
+    if (crossingQualityViolationCount(path.analysis, crossingTarget) > 0) {
+      const worstAngle = Math.min(...path.analysis.crossingDiagnostics.slice(0, crossingTarget)
+        .map((event) => event.angleDegrees));
+      const worstTurn = Math.max(...path.analysis.crossingDiagnostics.slice(0, crossingTarget)
+        .map((event) => event.approachDepartureTurnDegrees));
+      constraintIssues.push(`指定交叉的穿越角度或接入／離開線段未達要求（角度 ${formatNumber(worstAngle, 1)}°，局部轉向 ${formatNumber(worstTurn, 1)}°）`);
+    }
+    if (path.analysis.overlapCount > 0) constraintIssues.push(`有 ${path.analysis.overlapCount} 處線段重疊`);
+    if (path.analysis.contactCount > 0) constraintIssues.push(`有 ${path.analysis.contactCount} 處線段碰觸但沒有穿越`);
+    if (path.analysis.junctionCount > 0) constraintIssues.push("有多條線段共用同一交叉位置");
+    if (path.analysis.minimumDistance < state.minimumSpacing) {
+      constraintIssues.push(`最小線距 ${formatNumber(path.analysis.minimumDistance, 1)} mm，低於設定的 ${state.minimumSpacing} mm`);
+    }
+    if (!path.fits || path.coverage.outsideLength > 0.01) {
+      constraintIssues.push(`有 ${formatNumber(path.coverage.outsideLength, 1)} mm 路徑超出可畫範圍`);
+    }
+    path.satisfiesGeometryConstraints = constraintIssues.length === 0;
+    if (!path.satisfiesGeometryConstraints) {
+      path.issues.push(`此設定下未找到符合條件的路徑：${constraintIssues.join("；")}`);
     }
     if (path.type === "curve" && path.curveDiagnostics?.maximumLowCurvatureRunMm > 12) {
       path.issues.push(`曲線有一段約 ${formatNumber(path.curveDiagnostics.maximumLowCurvatureRunMm, 1)} mm 持續近似直線；可換一組路徑再檢查`);
@@ -1486,8 +2354,9 @@
           state.paths[type] = buildPath(type, fullSearch);
           return;
         }
-        const updated = type === "curve" ? smoothExistingLayout(path, parameters) : simplifyPolyline(path, parameters);
-        state.paths[type] = measureFinalGeometry(updated);
+        state.paths[type] = finishCandidate(type === "curve"
+          ? smoothExistingLayout(path, parameters)
+          : { ...path, parameters: { ...parameters } });
       });
     }
     render();
@@ -1625,7 +2494,8 @@
     return path.coverage.visited.map((visited, index) => {
       const x = area.x + (index % 3) * width;
       const y = area.y + Math.floor(index / 3) * height;
-      return `<rect class="coverage-cell${visited ? " is-visited" : ""}" x="${x}" y="${y}" width="${width}" height="${height}" />`;
+      const share = (path.coverage.cellShares[index] * 100).toFixed(1);
+      return `<g class="coverage-cell-group"><rect class="coverage-cell${visited ? " is-visited" : ""}" x="${x}" y="${y}" width="${width}" height="${height}" /><text class="coverage-label" x="${x + width / 2}" y="${y + height / 2}">${share}%</text></g>`;
     }).join("");
   }
 
@@ -1639,10 +2509,14 @@
     const end = path?.points[path.points.length - 1] ?? start;
     const issues = path?.analysis.conflictPoints ?? [];
     const intersections = path?.analysis.intersectionPoints ?? [];
+    const contacts = path?.analysis.contactPoints ?? [];
+    const overlaps = path?.analysis.overlapPoints ?? [];
     const area = drawingArea();
     const arrowPoints = directionArrowPoints(path).map((point) => `${roundNumber(point[0], 2)},${roundNumber(point[1], 2)}`).join(" ");
 
-    svg.setAttribute("viewBox", `${-gutter} ${-gutter} ${width + gutter * 2} ${height + gutter * 2}`);
+    const viewBox = `${-gutter} ${-gutter} ${width + gutter * 2} ${height + gutter * 2}`;
+    svg.setAttribute("viewBox", viewBox);
+    document.querySelector(`#${type}-compact-preview`).setAttribute("viewBox", viewBox);
     svg.style.setProperty("--paper-aspect", `${width} / ${height}`);
     svg.setAttribute("aria-label", `${type === "curve" ? "曲線" : "直線折線"}，${formatNumber(path?.actualLength ?? 0)} 毫米，使用 ${path?.directionCount ?? 0} 種方位，有 ${intersections.length} 個交叉點，從起點依序描繪`);
     svg.innerHTML = `
@@ -1656,6 +2530,8 @@
       <g clip-path="url(#page-clip-${type})">
         ${dashedRouteSvg(path)}
         ${issues.map((point) => `<circle class="spacing-warning" cx="${roundNumber(point[0], 2)}" cy="${roundNumber(point[1], 2)}" r="${Math.max(2, state.lineWidth * 1.8)}" />`).join("")}
+        ${contacts.map((point) => `<circle class="geometry-contact-marker" cx="${roundNumber(point[0], 2)}" cy="${roundNumber(point[1], 2)}" r="${Math.max(2, state.lineWidth * 1.8)}" />`).join("")}
+        ${overlaps.map((point) => `<circle class="geometry-overlap-marker" cx="${roundNumber(point[0], 2)}" cy="${roundNumber(point[1], 2)}" r="${Math.max(2, state.lineWidth * 1.8)}" />`).join("")}
         ${intersections.map((point) => `<circle class="crossing-marker" cx="${roundNumber(point[0], 2)}" cy="${roundNumber(point[1], 2)}" r="${Math.max(1.7, state.lineWidth * 1.35)}" />`).join("")}
         <polygon class="direction-arrow" points="${arrowPoints}" />
         <circle class="start-ring" cx="${roundNumber(start[0], 2)}" cy="${roundNumber(start[1], 2)}" r="3.1" />
@@ -1695,8 +2571,14 @@
     } else {
       document.querySelector("#polyline-simplified").textContent = `已少 ${path.sourceTurnCount - path.turnCount} 個折角`;
     }
-    crossings.textContent = `交叉 ${path.analysis.intersections}`;
+    const crossingTarget = path.parameters.crossingTarget ?? 0;
+    crossings.textContent = `交叉 ${path.analysis.intersections} / 目標 ${crossingTarget}`;
     crossings.classList.toggle("has-crossings", path.analysis.intersections > 0);
+    const unmet = !crossingTargetMet(path.analysis, crossingTarget);
+    crossings.classList.toggle("is-unmet", unmet);
+    const compactStatus = document.querySelector(`#${type}-compact-status`);
+    compactStatus.textContent = `${formatNumber(path.actualLength)} mm · ${crossings.textContent}`;
+    compactStatus.classList.toggle("is-unmet", unmet);
   }
 
   function renderNotice() {
@@ -1764,6 +2646,16 @@
     state.layoutMessage = "";
     updateRangeDisplay();
     scheduleRegeneration([type], type === "curve" || key === "simplification");
+  }
+
+  function updateCrossingTarget(type, value) {
+    const types = selectedTypes();
+    if (!state.selected[type] || types.length === 0) return;
+    const target = Math.max(0, Math.floor(Number(value) || 0));
+    for (const selectedType of types) state.parameters[selectedType].crossingTarget = target;
+    state.layoutMessage = "";
+    updateRangeDisplay();
+    scheduleRegeneration(types);
   }
 
   function maximumMargin() {
@@ -1864,6 +2756,11 @@
           ? roundNumber(path.analysis.minimumDistance, 2)
           : null,
         selfIntersectionCount: path.analysis.intersections,
+        targetCrossingCount: path.parameters.crossingTarget ?? 0,
+        crossingTargetMet: crossingTargetMet(path.analysis, path.parameters.crossingTarget ?? 0),
+        nonCrossingContactCount: path.analysis.contactCount,
+        overlappingSegmentCount: path.analysis.overlapCount,
+        sharedCrossingJunctionCount: path.analysis.junctionCount,
         selfIntersectionPointsMm: path.analysis.intersectionPoints.map((point) => ({
           x: roundNumber(point[0], 2),
           y: roundNumber(point[1], 2),
@@ -1875,6 +2772,16 @@
           visitedCellCount: path.coverage.count,
           minimumLengthPerCellMm: roundNumber(path.coverage.minimumMm, 3),
           cellLengthsMm: path.coverage.lengths.map((length) => roundNumber(length, 3)),
+          inBoundsLengthMm: roundNumber(path.coverage.insideLength, 3),
+          outOfBoundsLengthMm: roundNumber(path.coverage.outsideLength, 3),
+          targetCellLengthSharePercent: roundNumber(path.coverage.targetShare * 100, 3),
+          cellLengthSharesPercent: path.coverage.cellShares.map((share) => roundNumber(share * 100, 3)),
+          meanAbsoluteShareErrorPercent: roundNumber(path.coverage.meanAbsoluteError * 100, 3),
+          maximumCellSharePercent: roundNumber(path.coverage.maximumCellShare * 100, 3),
+          fineGridRows: 6,
+          fineGridColumns: 6,
+          fineCellLengthSharesPercent: path.coverage.fineCellShares.map((share) => roundNumber(share * 100, 3)),
+          fineGridMeanAbsoluteShareErrorPercent: roundNumber(path.coverage.fineMeanAbsoluteError * 100, 3),
         },
         startPointMm: { x: path.points[0][0], y: path.points[0][1] },
         directionArrowPointsMm: directionArrowPoints(path).map((point) => ({ x: roundNumber(point[0], 3), y: roundNumber(point[1], 3) })),
@@ -1929,7 +2836,7 @@
     };
 
     return {
-      schemaVersion: "1.3",
+      schemaVersion: "1.4",
       application: "描線路徑工作台",
       exportedAt: new Date().toISOString(),
       coordinateSystem: {
@@ -2322,6 +3229,10 @@
     elements.asymmetry.addEventListener("input", () => updateSpecificParameter("curve", "asymmetry", Number(elements.asymmetry.value)));
     elements.angle.addEventListener("input", () => updateSpecificParameter("polyline", "turnAngle", Number(elements.angle.value)));
     elements.simplification.addEventListener("input", () => updateSpecificParameter("polyline", "simplification", Number(elements.simplification.value)));
+    for (const type of ["curve", "polyline"]) {
+      elements.crossingInputs[type].addEventListener("change", () =>
+        updateCrossingTarget(type, elements.crossingInputs[type].value));
+    }
 
     elements.minimumSpacing.addEventListener("input", () => {
       state.minimumSpacing = Number(elements.minimumSpacing.value);
