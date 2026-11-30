@@ -92,7 +92,16 @@
       polyline: document.querySelector("#polyline-crossing-target"),
     },
     layoutFeedback: document.querySelector("#layout-feedback"),
+    actualLengthActions: {
+      curve: document.querySelector("#curve-actual-length-action"),
+      polyline: document.querySelector("#polyline-actual-length-action"),
+    },
+    useActualLength: {
+      curve: document.querySelector("#curve-use-actual-length"),
+      polyline: document.querySelector("#polyline-use-actual-length"),
+    },
     showGrid: document.querySelector("#show-grid"),
+    previewArea: document.querySelector("#preview-area"),
     minimumSpacing: document.querySelector("#minimum-spacing-range"),
     minimumSpacingValue: document.querySelector("#minimum-spacing-value"),
     lineWidth: document.querySelector("#line-width-range"),
@@ -274,10 +283,13 @@
     rangeProgress(elements.angle);
     rangeProgress(elements.simplification);
 
+    const mixedTargetLength = curve.targetLength !== polyline.targetLength;
     elements.selectionNote.textContent = none
       ? "先勾選要編輯的路徑"
       : types.length === 2
-        ? "調整共用設定時，兩張會一起更新。"
+        ? mixedTargetLength
+          ? "目前線長不同；調整共用設定時，兩張會一起更新。"
+          : "調整共用設定時，兩張會一起更新。"
         : `目前編輯${curveOnly ? "曲線" : "折線"}，另一張圖保留原設定`;
 
     document.querySelectorAll("[data-path-card]").forEach((card) => {
@@ -1240,14 +1252,208 @@
     };
   }
 
+  function balancedCrossingCellCounts(crossingTarget, random) {
+    const baseCount = Math.floor(crossingTarget / 9);
+    const extraCells = crossingTarget % 9;
+    const selections = [];
+
+    function chooseCells(firstCell, remaining, selected) {
+      if (remaining === 0) {
+        const counts = Array(9).fill(baseCount);
+        selected.forEach((cell) => { counts[cell] += 1; });
+        const rows = [0, 1, 2].map((row) => counts.slice(row * 3, row * 3 + 3).reduce((sum, count) => sum + count, 0));
+        const columns = [0, 1, 2].map((column) => counts[column] + counts[column + 3] + counts[column + 6]);
+        const spread = (values) => Math.max(...values) - Math.min(...values);
+        const cost = spread(rows) + spread(columns);
+        selections.push({ counts, cost });
+        return;
+      }
+      for (let cell = firstCell; cell <= 9 - remaining; cell += 1) {
+        chooseCells(cell + 1, remaining - 1, [...selected, cell]);
+      }
+    }
+
+    chooseCells(0, extraCells, []);
+    const bestCost = Math.min(...selections.map(({ cost }) => cost));
+    const bestSelections = selections.filter(({ cost }) => cost === bestCost);
+    return bestSelections[Math.floor(random() * bestSelections.length)].counts;
+  }
+
+  function distributeCrossingsInGrid(crossingTarget, area, random) {
+    const cellCounts = balancedCrossingCellCounts(crossingTarget, random);
+    const cellWidth = area.width / 3;
+    const cellHeight = area.height / 3;
+    const placements = [];
+
+    for (let row = 0; row < 3; row += 1) {
+      const rowCells = [];
+      for (let column = 0; column < 3; column += 1) {
+        const cell = row * 3 + column;
+        for (let occurrence = 0; occurrence < cellCounts[cell]; occurrence += 1) {
+          rowCells.push({ cell, row, column });
+        }
+      }
+      const count = rowCells.length;
+      const lowFraction = count >= 5 ? 0.08 : 0.24;
+      const highFraction = count >= 5 ? 0.92 : 0.76;
+      const slotFraction = count > 1 ? (highFraction - lowFraction) / (count - 1) : 0;
+      const jitterFraction = Math.min(0.045, slotFraction * 0.12);
+
+      rowCells.forEach((entry, index) => {
+        const fraction = count === 1
+          ? lowFraction + (highFraction - lowFraction) * (0.32 + random() * 0.36)
+          : lowFraction + slotFraction * index + (random() - 0.5) * 2 * jitterFraction;
+        const horizontalInset = Math.min(52, cellWidth * 0.45);
+        const x = area.x + entry.column * cellWidth
+          + horizontalInset + random() * (cellWidth - horizontalInset * 2);
+        const y = area.y + row * cellHeight + fraction * cellHeight;
+        placements.push({ ...entry, point: [x, y] });
+      });
+    }
+
+    return placements.sort((first, second) => first.point[1] - second.point[1]);
+  }
+
+  function makeCrossingBand(first, second, area, random) {
+    const verticalGap = second.point[1] - first.point[1];
+    if (verticalGap < 32) return null;
+    const crossingAccess = 18;
+    const lead = [first.point[0], first.point[1] + crossingAccess];
+    const tail = [second.point[0], second.point[1] - crossingAccess];
+    if (tail[1] <= lead[1]) return null;
+
+    const innerHeight = tail[1] - lead[1];
+    const firstControl = [lead[0], lead[1] + innerHeight * (0.28 + random() * 0.12)];
+    const secondControl = [tail[0], tail[1] - innerHeight * (0.28 + random() * 0.12)];
+    const phase = random() * Math.PI * 2;
+    const base = [];
+    for (let step = 0; step <= 28; step += 1) {
+      const amount = step / 28;
+      const inverse = 1 - amount;
+      const x = inverse ** 3 * lead[0] + 3 * inverse ** 2 * amount * firstControl[0]
+        + 3 * inverse * amount ** 2 * secondControl[0] + amount ** 3 * tail[0];
+      const y = inverse ** 3 * lead[1] + 3 * inverse ** 2 * amount * firstControl[1]
+        + 3 * inverse * amount ** 2 * secondControl[1] + amount ** 3 * tail[1];
+      const wave = Math.sin(Math.PI * amount) ** 2 * Math.sin(2 * Math.PI * amount + phase);
+      base.push([x, y, wave]);
+    }
+    const safeInset = Math.max(32, state.minimumSpacing + 32);
+    const waveLimit = base.reduce((limit, [x, , wave]) => {
+      if (Math.abs(wave) < 1e-6) return limit;
+      const available = wave > 0
+        ? area.x + area.width - safeInset - x
+        : x - area.x - safeInset;
+      return Math.min(limit, Math.max(0, available / Math.abs(wave)));
+    }, 28);
+    const amplitude = Math.min(waveLimit, 8 + random() * 20);
+    const points = [first.point, ...base.map(([x, y, wave]) => [x + amplitude * wave, y]), second.point];
+    return points;
+  }
+
+  function crossingBandNormals(points, sign) {
+    return points.map((point, index) => {
+      const previous = points[Math.max(0, index - 1)];
+      const next = points[Math.min(points.length - 1, index + 1)];
+      const length = Math.hypot(next[0] - previous[0], next[1] - previous[1]);
+      if (length < 1e-8) return [sign, 0];
+      const tangentX = (next[0] - previous[0]) / length;
+      const tangentY = (next[1] - previous[1]) / length;
+      return [tangentY * sign, -tangentX * sign];
+    });
+  }
+
+  function crossingOffsetLimit(points, normals, area, inset) {
+    let limit = Infinity;
+    points.forEach(([x, y], index) => {
+      const [normalX, normalY] = normals[index];
+      if (normalX > 1e-6) limit = Math.min(limit, (area.x + area.width - inset - x) / normalX);
+      else if (normalX < -1e-6) limit = Math.min(limit, (x - area.x - inset) / -normalX);
+      if (normalY > 1e-6) limit = Math.min(limit, (area.y + area.height - inset - y) / normalY);
+      else if (normalY < -1e-6) limit = Math.min(limit, (y - area.y - inset) / -normalY);
+    });
+    return Math.max(0, limit);
+  }
+
+  function makeDistributedCrossingRoute(targetLength, crossingTarget, attempt) {
+    const area = drawingArea();
+    const random = createRandom(seedForAttempt(state.seed, attempt));
+    const placements = distributeCrossingsInGrid(crossingTarget, area, random);
+    if (placements.length < 2) return null;
+    const crossingBands = [];
+    for (let index = 0; index < placements.length - 1; index += 1) {
+      const band = makeCrossingBand(placements[index], placements[index + 1], area, random);
+      if (!band) return null;
+      crossingBands.push(band);
+    }
+
+    const startInset = Math.min(18, Math.max(8, state.paper.margin * 0.7), area.width / 4, area.height / 4);
+    const edgeInset = startInset + 12;
+    const leftEdge = area.x + edgeInset;
+    const rightEdge = area.x + area.width - edgeInset;
+    const forward = [];
+    const append = (points, point) => {
+      if (points.length === 0 || distance(points.at(-1), point) > 1e-6) points.push(point);
+    };
+    placements.forEach((placement, index) => {
+      const fromX = index % 2 === 0 ? leftEdge : rightEdge;
+      const toX = index % 2 === 0 ? rightEdge : leftEdge;
+      append(forward, [fromX, placement.point[1]]);
+      const supportDistance = Math.min(36, placement.point[0] - leftEdge - 4, rightEdge - placement.point[0] - 4);
+      const beforeCrossing = index % 2 === 0 ? -supportDistance : supportDistance;
+      append(forward, [placement.point[0] + beforeCrossing, placement.point[1]]);
+      append(forward, placement.point);
+      append(forward, [placement.point[0] - beforeCrossing, placement.point[1]]);
+      append(forward, [toX, placement.point[1]]);
+      if (index < placements.length - 1) {
+        append(forward, [toX, placements[index + 1].point[1]]);
+      }
+    });
+
+    const firstPoint = placements[0].point;
+    const lastPoint = placements.at(-1).point;
+    const spine = [[firstPoint[0], area.y], firstPoint];
+    crossingBands.forEach((band) => band.slice(1).forEach((point) => append(spine, point)));
+    const bottomY = Math.max(lastPoint[1] + 6, area.y + area.height - startInset);
+    append(spine, [lastPoint[0], bottomY]);
+    const bottomJoin = [lastPoint[0], bottomY];
+    const lastSweepEnd = forward.at(-1);
+    const vertices = [
+      ...forward,
+      [lastSweepEnd[0], bottomJoin[1]],
+      bottomJoin,
+      ...spine.slice(0, -1).reverse(),
+    ];
+    const measuredLength = geometryLength(vertices);
+    const plannedLengthExceedsTarget = measuredLength > targetLength + Math.max(30, targetLength * 0.08);
+
+    const headings = vertices.slice(1).map((point, index) => {
+      const degrees = headingDegrees(vertices[index], point);
+      return ((Math.round(degrees / DEGREES_PER_SECTOR) % DIRECTION_SECTORS) + DIRECTION_SECTORS) % DIRECTION_SECTORS;
+    });
+    const turns = vertices.slice(1, -1)
+      .map((point, index) => turnDegrees(vertices[index], point, vertices[index + 2]))
+      .filter((angle) => angle >= 0.05);
+    return {
+      vertices,
+      headings,
+      turnCount: turns.length,
+      directionCount: new Set(headings).size,
+      directionSectors: [...new Set(headings)].sort((first, second) => first - second),
+      plannedCrossingRoute: true,
+      plannedCrossingCells: placements.map(({ cell }) => cell),
+      plannedActualLength: measuredLength,
+      ...(plannedLengthExceedsTarget && { plannedLengthExceedsTarget: true }),
+    };
+  }
+
   function makePlannedCrossingRoute(targetLength, crossingTarget, attempt) {
-    if (crossingTarget < 1 || crossingTarget > 8) return null;
-    const source = crossingTarget === 1
-      ? [
-        [45, 100], [150, 100], [205, 100], [240, 135], [240, 210],
-        [205, 245], [150, 245], [150, 100], [150, 50], [95, 50], [55, 55],
-      ]
-      : makeMultiCrossingRoute(crossingTarget);
+    if (crossingTarget < 1) return null;
+    if (crossingTarget > 1) return makeDistributedCrossingRoute(targetLength, crossingTarget, attempt);
+
+    const source = [
+      [45, 100], [150, 100], [205, 100], [240, 135], [240, 210],
+      [205, 245], [150, 245], [150, 100], [150, 50], [95, 50], [55, 55],
+    ];
     const sourceBounds = pathBounds(source);
     const sourceLength = geometryLength(source);
     const area = drawingArea();
@@ -1256,10 +1462,9 @@
       (area.width - padding * 2) / sourceBounds.width,
       (area.height - padding * 2) / sourceBounds.height,
     );
-    const scale = targetLength / sourceLength * (0.995 + createRandom(seedForAttempt(state.seed, attempt))() * 0.01);
-    if (scale < 0.9 || scale > Math.min(1.52, maxScale)) return null;
-
     const random = createRandom(seedForAttempt(state.seed, attempt));
+    const scale = targetLength / sourceLength * (0.995 + random() * 0.01);
+    if (scale < 0.9 || scale > Math.min(1.52, maxScale)) return null;
     const rotation = Math.floor(random() * 4);
     const reflectX = random() < 0.5 ? -1 : 1;
     const reflectY = random() < 0.5 ? -1 : 1;
@@ -1295,50 +1500,6 @@
       directionSectors: [...new Set(headings)].sort((first, second) => first - second),
       plannedCrossingRoute: true,
     };
-  }
-
-  function makeMultiCrossingRoute(crossingTarget) {
-    const left = 45;
-    const middle = 137.5;
-    const right = 230;
-    const rowSpacing = 48;
-    const firstRow = rowSpacing;
-    const lastRow = firstRow + (crossingTarget - 1) * rowSpacing;
-    const top = 0;
-    const bottom = lastRow + rowSpacing;
-    const points = [];
-    const append = (point) => {
-      const previous = points.at(-1);
-      if (!previous || distance(previous, point) > 1e-6) points.push(point);
-    };
-
-    for (let row = 0; row < crossingTarget; row += 1) {
-      const y = firstRow + row * rowSpacing;
-      const reverse = row % 2 === 1;
-      const startX = reverse ? right : left;
-      const endX = reverse ? left : right;
-      append([startX, y]);
-      for (let step = 1; step <= 12; step += 1) {
-        const progress = step / 12;
-        const along = startX + (endX - startX) * progress;
-        const wave = Math.sin(progress * Math.PI * 2) * Math.sin(progress * Math.PI * 4) * 3;
-        append([along, y + wave]);
-      }
-    }
-
-    const lastRowEndsLeft = crossingTarget % 2 === 0;
-    const returnSide = lastRowEndsLeft ? left : right;
-    append([returnSide, bottom]);
-    append([middle, bottom]);
-    const spineSteps = crossingTarget * 4 + 4;
-    for (let step = 1; step <= spineSteps; step += 1) {
-      const progress = step / spineSteps;
-      const y = bottom + (top - bottom) * progress;
-      const wave = Math.sin(progress * Math.PI * (crossingTarget + 1))
-        * Math.sin(progress * Math.PI * 2 * (crossingTarget + 1)) * 3;
-      append([middle + wave, y]);
-    }
-    return points;
   }
 
   function makeEmergencyCandidate(type, parameters, attempt = 0) {
@@ -1580,7 +1741,35 @@
   function crossingTargetMet(analysis, crossingTarget) {
     return analysis.intersections === crossingTarget
       && crossingQualityViolationCount(analysis, crossingTarget) === 0
+      && crossingDistributionViolations(analysis) === 0
       && analysis.contactCount === 0 && analysis.overlapCount === 0 && analysis.junctionCount === 0;
+  }
+
+  function crossingGridDistribution(intersectionPoints) {
+    const area = drawingArea();
+    const cellCounts = Array(9).fill(0);
+    for (const [x, y] of intersectionPoints) {
+      const column = Math.max(0, Math.min(2, Math.floor((x - area.x) / (area.width / 3))));
+      const row = Math.max(0, Math.min(2, Math.floor((y - area.y) / (area.height / 3))));
+      cellCounts[row * 3 + column] += 1;
+    }
+    const rowCounts = [0, 1, 2].map((row) => cellCounts.slice(row * 3, row * 3 + 3)
+      .reduce((total, count) => total + count, 0));
+    const columnCounts = [0, 1, 2].map((column) => cellCounts[column] + cellCounts[column + 3] + cellCounts[column + 6]);
+    return {
+      cellCounts,
+      rowCounts,
+      columnCounts,
+      occupiedCellCount: cellCounts.filter((count) => count > 0).length,
+    };
+  }
+
+  function crossingDistributionViolations(analysis) {
+    const distribution = analysis.crossingGrid ?? crossingGridDistribution(analysis.intersectionPoints ?? []);
+    const spread = (counts) => Math.max(...counts) - Math.min(...counts);
+    return Math.max(0, spread(distribution.cellCounts) - 1)
+      + Math.max(0, spread(distribution.rowCounts) - 1)
+      + Math.max(0, spread(distribution.columnCounts) - 1);
   }
 
   function routePassesThrough(points, cumulativeDistances, routeDistance, otherRouteDistance) {
@@ -1737,6 +1926,7 @@
     }
     crossings.sort((first, second) => first.routeDistances[0] - second.routeDistances[0]);
     const crossingDiagnostics = measureCrossingDiagnostics(points, cumulativeDistances, crossings);
+    const crossingGrid = crossingGridDistribution(crossings.map((event) => event.point));
     const spacingExceptions = crossings.slice(0, crossingTarget).map((event, index) => {
       const { angleDegrees, approachDepartureTurnDegrees } = crossingDiagnostics[index];
       // At an oblique crossing, perpendicular clearance grows more slowly than arc length.
@@ -1847,6 +2037,7 @@
       intersections: crossings.length,
       crossingEvents: crossings.map((event) => ({ point: event.point, routeDistances: event.routeDistances })),
       crossingDiagnostics,
+      crossingGrid,
       intersectionPoints: crossingPoints,
       crossingSegmentPairs,
       contactCount: contacts.length,
@@ -1920,6 +2111,7 @@
     const crossingTarget = parameters.crossingTarget ?? 0;
     const crossingDifference = Math.abs(crossingCount - crossingTarget);
     const crossingQualityOkay = crossingQualityViolationCount(candidate.analysis, crossingTarget) === 0;
+    const crossingDistributionOkay = crossingDistributionViolations(candidate.analysis) === 0;
     const noOverlaps = (candidate.analysis.overlapCount ?? 0) === 0;
     const noContacts = (candidate.analysis.contactCount ?? 0) === 0;
     const noJunctions = (candidate.analysis.junctionCount ?? 0) === 0;
@@ -1927,6 +2119,7 @@
     const constraintFailures = [
       crossingDifference > 0,
       !crossingQualityOkay,
+      !crossingDistributionOkay,
       !noOverlaps,
       !noContacts,
       !noJunctions,
@@ -1969,6 +2162,7 @@
       : 0;
     return -constraintFailures * 100000
       - crossingDifference * 10000
+      - crossingDistributionViolations(candidate.analysis) * 20000
       - (candidate.analysis.overlapCount ?? 0) * 1000
       - (candidate.analysis.contactCount ?? 0) * 500
       - (candidate.analysis.junctionCount ?? 0) * 1000
@@ -2130,7 +2324,8 @@
       : 0;
     const outsideLength = coverage.outsideLength ?? 0;
     return {
-      eventViolations: crossingDifference + crossingQualityViolations + overlapCount + contactCount + junctionCount,
+      eventViolations: crossingDifference + crossingQualityViolations
+        + crossingDistributionViolations(analysis) + overlapCount + contactCount + junctionCount,
       spacingSeverity: spacingDeficit / Math.max(1, state.minimumSpacing),
       boundarySeverity: Number(!candidate.fits) + outsideLength / Math.max(1, Math.min(state.paper.width, state.paper.height)),
     };
@@ -2309,6 +2504,9 @@
       const worstTurn = Math.max(...path.analysis.crossingDiagnostics.slice(0, crossingTarget)
         .map((event) => event.approachDepartureTurnDegrees));
       constraintIssues.push(`指定交叉的穿越角度或接入／離開線段未達要求（角度 ${formatNumber(worstAngle, 1)}°，局部轉向 ${formatNumber(worstTurn, 1)}°）`);
+    }
+    if (crossingDistributionViolations(path.analysis) > 0) {
+      constraintIssues.push("交叉點在九宮格中的分布不平均");
     }
     if (path.analysis.overlapCount > 0) constraintIssues.push(`有 ${path.analysis.overlapCount} 處線段重疊`);
     if (path.analysis.contactCount > 0) constraintIssues.push(`有 ${path.analysis.contactCount} 處線段碰觸但沒有穿越`);
@@ -2552,11 +2750,23 @@
     const spacing = document.querySelector(`#${type}-metric-spacing`);
     const directions = document.querySelector(`#${type}-directions`);
     const crossings = document.querySelector(`#${type}-crossings`);
+    const actualLengthAction = elements.actualLengthActions[type];
+    const useActualLength = elements.useActualLength[type];
     const hasWarnings = path.issues.length > 0;
 
     status.textContent = hasWarnings ? "需檢查" : "可描繪";
     status.classList.toggle("is-warning", hasWarnings);
     length.textContent = `${formatNumber(path.actualLength)} mm`;
+    const adoptedLength = Math.round(path.actualLength);
+    const lengthTolerance = Math.max(30, path.targetLength * 0.08);
+    const canAdoptActualLength = path.satisfiesGeometryConstraints
+      && crossingTargetMet(path.analysis, path.parameters.crossingTarget ?? 0)
+      && Math.abs(path.actualLength - path.targetLength) > lengthTolerance
+      && adoptedLength >= 300 && adoptedLength <= 5000;
+    actualLengthAction.hidden = !canAdoptActualLength;
+    useActualLength.textContent = `採用實測線長 ${formatNumber(adoptedLength)} mm`;
+    useActualLength.setAttribute("aria-label", `保留目前${type === "curve" ? "曲線" : "折線"}並採用實測線長 ${adoptedLength} mm`);
+    useActualLength.title = `保留目前已通過幾何條件的路徑，將 ${adoptedLength} mm 設為目標線長`;
     turns.textContent = `${formatNumber(path.turnCount)} 次`;
     coverage.textContent = `${path.coverage.count} / 9 區`;
     spacing.textContent = Number.isFinite(path.analysis.minimumDistance)
@@ -2572,7 +2782,7 @@
       document.querySelector("#polyline-simplified").textContent = `已少 ${path.sourceTurnCount - path.turnCount} 個折角`;
     }
     const crossingTarget = path.parameters.crossingTarget ?? 0;
-    crossings.textContent = `交叉 ${path.analysis.intersections} / 目標 ${crossingTarget}`;
+    crossings.textContent = `交叉 ${path.analysis.intersections} / 目標 ${crossingTarget} · 分布 ${path.analysis.crossingGrid.occupiedCellCount} 格`;
     crossings.classList.toggle("has-crossings", path.analysis.intersections > 0);
     const unmet = !crossingTargetMet(path.analysis, crossingTarget);
     crossings.classList.toggle("is-unmet", unmet);
@@ -2656,6 +2866,20 @@
     state.layoutMessage = "";
     updateRangeDisplay();
     scheduleRegeneration(types);
+  }
+
+  function adoptActualLength(type) {
+    flushScheduledRegeneration();
+    const path = state.paths[type];
+    if (!path?.satisfiesGeometryConstraints
+      || !crossingTargetMet(path.analysis, path.parameters.crossingTarget ?? 0)) return;
+    const targetLength = Math.round(path.actualLength);
+    if (targetLength < 300 || targetLength > 5000) return;
+    state.parameters[type].targetLength = targetLength;
+    path.parameters = { ...path.parameters, targetLength };
+    path.targetLength = targetLength;
+    state.layoutMessage = `已採用${type === "curve" ? "曲線" : "折線"}實測線長 ${formatNumber(targetLength)} mm，保留目前已驗證的路徑。`;
+    render();
   }
 
   function maximumMargin() {
@@ -2758,6 +2982,12 @@
         selfIntersectionCount: path.analysis.intersections,
         targetCrossingCount: path.parameters.crossingTarget ?? 0,
         crossingTargetMet: crossingTargetMet(path.analysis, path.parameters.crossingTarget ?? 0),
+        crossingGridDistribution: {
+          cellCounts: [...path.analysis.crossingGrid.cellCounts],
+          rowCounts: [...path.analysis.crossingGrid.rowCounts],
+          columnCounts: [...path.analysis.crossingGrid.columnCounts],
+          occupiedCellCount: path.analysis.crossingGrid.occupiedCellCount,
+        },
         nonCrossingContactCount: path.analysis.contactCount,
         overlappingSegmentCount: path.analysis.overlapCount,
         sharedCrossingJunctionCount: path.analysis.junctionCount,
@@ -3176,6 +3406,15 @@
   }
 
   function bindEvents() {
+    elements.previewArea.addEventListener("wheel", (event) => {
+      if (window.innerWidth <= 760 || event.deltaY === 0) return;
+      const scrollLimit = elements.previewArea.scrollHeight - elements.previewArea.clientHeight;
+      const speed = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? elements.previewArea.clientHeight : 1;
+      const nextScrollTop = Math.max(0, Math.min(scrollLimit, elements.previewArea.scrollTop + event.deltaY * speed));
+      if (nextScrollTop === elements.previewArea.scrollTop) return;
+      elements.previewArea.scrollTop = nextScrollTop;
+      event.preventDefault();
+    }, { passive: false });
     elements.format.addEventListener("change", handlePaperFormatChange);
     elements.paperWidth.addEventListener("change", handleCustomDimensionChange);
     elements.paperHeight.addEventListener("change", handleCustomDimensionChange);
@@ -3256,6 +3495,9 @@
 
     elements.newLayout.addEventListener("click", newLayout);
     elements.reflow.addEventListener("click", reflowPaths);
+    for (const type of ["curve", "polyline"]) {
+      elements.useActualLength[type].addEventListener("click", () => adoptActualLength(type));
+    }
     elements.exportJson.addEventListener("click", exportJson);
     elements.practice.open.addEventListener("click", openPractice);
     elements.practice.close.addEventListener("click", closePractice);

@@ -479,7 +479,7 @@ workbench.regenerate(["curve"]);
 const generatedCrossingPath = workbench.state.paths.curve;
 const generatedCrossingLabel = elements.get("curve-crossings").textContent;
 const generatedCrossingUnmetClass = elements.get("curve-crossings").classList.contains("is-unmet");
-assert(generatedCrossingLabel === `交叉 ${generatedCrossingPath.analysis.intersections} / 目標 1`,
+assert(generatedCrossingLabel.startsWith(`交叉 ${generatedCrossingPath.analysis.intersections} / 目標 1 · 分布 `),
   "The preview must show the measured crossing count and the requested target");
 assert(generatedCrossingUnmetClass === (generatedCrossingPath.analysis.intersections !== 1
   || generatedCrossingPath.analysis.contactCount > 0
@@ -552,15 +552,73 @@ for (const seed of [20261129, 0xFFDEC075]) {
         && path.analysis.contactCount === 0 && path.analysis.overlapCount === 0 && path.analysis.junctionCount === 0
         && path.analysis.crossingDiagnostics.every((crossing) => crossing.angleDegrees >= 65
           && crossing.approachDepartureTurnDegrees <= 30 && crossing.accessDistanceMm >= 18),
-      `The finalized ${type} must meet all four-crossing constraints for seed ${seed} (${types.join("+")})`);
-      assert(elements.get(`${type}-crossings`).textContent === "交叉 4 / 目標 4"
-        && elements.get(`${type}-compact-status`).textContent.includes("交叉 4 / 目標 4")
+      `The finalized ${type} must meet all four-crossing constraints for seed ${seed} (${types.join("+")}). Actual geometry: ${JSON.stringify({
+        intersections: path.analysis.intersections,
+        minimumDistance: path.analysis.minimumDistance,
+        fits: path.fits,
+        contacts: path.analysis.contactCount,
+        overlaps: path.analysis.overlapCount,
+        junctions: path.analysis.junctionCount,
+        diagnostics: path.analysis.crossingDiagnostics,
+        distribution: path.analysis.crossingGrid,
+        issues: path.issues,
+      })}`);
+      assert(elements.get(`${type}-crossings`).textContent.startsWith("交叉 4 / 目標 4 · 分布 ")
+        && elements.get(`${type}-compact-status`).textContent.includes("交叉 4 / 目標 4 · 分布 ")
         && conditions[type].crossingTargetMet && conditions[type].selfIntersectionCount === 4,
       `Both previews and Unity JSON must report the four finalized ${type} crossings`);
       fourCrossingCases.push({ seed, type, paired: types.length === 2, ...metrics(path) });
     }
   }
 }
+workbench.state.selected = { curve: true, polyline: true };
+workbench.state.parameters.curve.targetLength = 1200;
+workbench.state.parameters.polyline.targetLength = 1200;
+workbench.state.parameters.curve.crossingTarget = 5;
+workbench.state.parameters.polyline.crossingTarget = 5;
+workbench.state.seed = 20261129;
+workbench.regenerate(["curve", "polyline"]);
+const fiveCrossingPaths = Object.fromEntries(["curve", "polyline"].map((type) => [type, workbench.state.paths[type]]));
+const fiveCrossingCases = [];
+for (const type of ["curve", "polyline"]) {
+  const path = fiveCrossingPaths[type];
+  const action = elements.get(`${type}-actual-length-action`);
+  const button = elements.get(`${type}-use-actual-length`);
+  assert(path.analysis.intersections === 5 && path.satisfiesGeometryConstraints
+    && path.analysis.minimumDistance >= 12 && path.analysis.contactCount === 0
+    && path.analysis.overlapCount === 0 && path.analysis.junctionCount === 0,
+  `The fixed-seed B3 1,200 mm ${type} route must validate all five crossings and clearance`);
+  assert(action.hidden === false
+    && button.textContent === `採用實測線長 ${Math.round(path.actualLength).toLocaleString("zh-TW")} mm`
+    && button.listeners.click?.length > 0,
+  `A validated ${type} route with a longer measured length must offer that exact length for adoption`);
+  fiveCrossingCases.push({ type, ...metrics(path) });
+}
+const fiveCrossingAdoptions = {};
+for (const type of ["curve", "polyline"]) {
+  const path = fiveCrossingPaths[type];
+  const originalPoints = JSON.stringify(path.points);
+  const targetLength = Math.round(path.actualLength);
+  elements.get(`${type}-use-actual-length`).listeners.click[0]();
+  assert(workbench.state.parameters[type].targetLength === targetLength
+    && path.targetLength === targetLength && path.parameters.targetLength === targetLength,
+  `Adopting the ${type} measurement must set its target length to the measured whole millimeter`);
+  assert(JSON.stringify(path.points) === originalPoints
+    && !path.issues.some((issue) => issue.includes("目標線長")),
+  `Adopting the ${type} measurement must retain the validated route and clear its length warning`);
+  assert(elements.get(`${type}-actual-length-action`).hidden,
+    `The ${type} adoption action must disappear after accepting its measured length`);
+  fiveCrossingAdoptions[type] = targetLength;
+}
+assert(workbench.state.parameters.curve.targetLength !== workbench.state.parameters.polyline.targetLength
+  && elements.get("length-number").placeholder === "兩張不同"
+  && elements.get("selection-note").textContent.includes("目前線長不同"),
+"Adopting each path separately must preserve distinct measured lengths and explain the mixed setting");
+const adoptedExport = workbench.getJsonExport();
+assert(adoptedExport.conditions.curve.parameters.targetLength === fiveCrossingAdoptions.curve
+  && adoptedExport.conditions.polyline.parameters.targetLength === fiveCrossingAdoptions.polyline
+  && adoptedExport.conditions.curve.crossingTargetMet && adoptedExport.conditions.polyline.crossingTargetMet,
+"Unity JSON must export both adopted lengths and their validated crossing status");
 workbench.state.selected = { curve: true, polyline: false };
 workbench.state.paths.curve = generatedCrossingPath;
 workbench.state.parameters.curve.crossingTarget = 2;
@@ -568,7 +626,7 @@ generatedCrossingPath.parameters.crossingTarget = 2;
 workbench.render();
 const generatedUnmetLabel = elements.get("curve-crossings").textContent;
 const generatedUnmetClass = elements.get("curve-crossings").classList.contains("is-unmet");
-assert(generatedUnmetLabel === "交叉 1 / 目標 2" && generatedUnmetClass,
+assert(generatedUnmetLabel.startsWith("交叉 1 / 目標 2 · 分布 ") && generatedUnmetClass,
   "The preview must mark a generated route as unmet when the requested crossing count is changed to two");
 generatedCrossingCase.unmetLabel = generatedUnmetLabel;
 generatedCrossingCase.markedUnmetAfterTargetChange = generatedUnmetClass;
@@ -787,6 +845,7 @@ console.log(JSON.stringify({
     "fixed-seed B3 4,885 mm and 5,000 mm curve and polyline routes meet final geometry and grid-share limits",
     "B3 700 mm single and paired routes retain one valid crossing and 12 mm clearance, including after polyline simplification",
     "B3 1,200 mm curves and polylines retain four valid crossings and 12 mm clearance in both single and paired generation across two seeds",
+    "fixed-seed B3 1,200 mm curve and polyline routes validate five crossings and let each measured length be adopted without changing the route",
     "an intentionally infeasible route still displays the constraint fallback warning",
     "crossing target inputs update one or both selected paths and expose per-cell percentages",
     "coverage feedback reflects the areas still missing and is omitted when all nine are visited",
@@ -805,6 +864,8 @@ console.log(JSON.stringify({
   crossingInputChecks,
   generatedCrossingCase,
   fourCrossingCases,
+  fiveCrossingCases,
+  fiveCrossingAdoptions,
   fallbackWarningCheck,
   seedReplayCheck,
   comparison: versionComparison.comparisons,

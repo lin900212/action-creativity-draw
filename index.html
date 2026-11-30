@@ -307,7 +307,7 @@
 
         </aside>
 
-        <section class="preview-area" aria-label="路徑預覽與匯出">
+        <section id="preview-area" class="preview-area" aria-label="路徑預覽與匯出">
           <div class="preview-toolbar">
             <div>
               <h2>紙張預覽</h2>
@@ -343,6 +343,10 @@
                 <div><span>走過紙面</span><strong id="curve-metric-coverage">—</strong></div>
                 <div><span>最小線距</span><strong id="curve-metric-spacing">—</strong></div>
               </div>
+              <div class="actual-length-action" id="curve-actual-length-action" hidden>
+                <span>交叉與間距條件已通過</span>
+                <button id="curve-use-actual-length" class="button-adopt-length" type="button">採用實測線長</button>
+              </div>
               <div class="card-footer">
                 <div class="path-direction-meta">
                   <span id="curve-directions" class="direction-count"></span>
@@ -369,6 +373,10 @@
                 <div><span>轉折</span><strong id="polyline-metric-turns">—</strong></div>
                 <div><span>走過紙面</span><strong id="polyline-metric-coverage">—</strong></div>
                 <div><span>最小線距</span><strong id="polyline-metric-spacing">—</strong></div>
+              </div>
+              <div class="actual-length-action" id="polyline-actual-length-action" hidden>
+                <span>交叉與間距條件已通過</span>
+                <button id="polyline-use-actual-length" class="button-adopt-length" type="button">採用實測線長</button>
               </div>
               <div class="card-footer">
                 <div class="path-direction-meta">

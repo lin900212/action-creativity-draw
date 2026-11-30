@@ -98,6 +98,7 @@ h1 span { margin-left: .2em; color: var(--accent); }
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
+  padding-right: 18px;
   border-top: 1px solid var(--ink);
 }
 .control-section { padding: 21px 0 23px; border-bottom: 1px solid var(--line); }
@@ -205,6 +206,7 @@ input[type="range"]:disabled { opacity: .45; cursor: not-allowed; }
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
+  padding-right: 18px;
 }
 .preview-toolbar { display: flex; justify-content: space-between; align-items: end; padding: 0 0 15px; border-bottom: 1px solid var(--ink); }
 .preview-toolbar .eyebrow { margin-bottom: 6px; font-size: 9px; }
@@ -251,6 +253,9 @@ input[type="range"]:disabled { opacity: .45; cursor: not-allowed; }
 .metrics-grid > div { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .metrics-grid span { color: var(--ink-faint); font-size: 9px; white-space: nowrap; }
 .metrics-grid strong { overflow: hidden; color: var(--ink); font-family: var(--mono); font-size: clamp(10px, 1vw, 12px); font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+.actual-length-action { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 1px 10px; color: var(--green); font-size: 9px; }
+.button-adopt-length { min-height: 28px; padding: 0 8px; border: 1px solid #aebba9; border-radius: 3px; background: #f0f4ed; color: #48634b; cursor: pointer; font: 10px var(--sans); white-space: nowrap; }
+.button-adopt-length:hover { border-color: var(--green); background: #e5eee2; }
 .card-footer { min-height: 43px; display: flex; align-items: center; justify-content: space-between; border-top: 1px solid var(--line-soft); }
 .path-direction-meta { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .direction-count, .crossing-count { color: var(--ink-faint); font-family: var(--mono); font-size: 9px; }
@@ -375,9 +380,9 @@ button:disabled { opacity: .48; cursor: default; }
   .compact-preview svg { display: block; width: 100%; height: clamp(48px, 14vh, 100px); background: #efede6; }
   .compact-preview figcaption { margin-top: 4px; font-size: 10px; }
   .compact-preview .is-unmet { color: var(--accent-deep); }
-  .controls { position: static; display: grid; max-height: none; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 22px; align-items: start; overflow: visible; }
+  .controls { position: static; display: grid; max-height: none; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 22px; align-items: start; overflow: visible; padding-right: 0; }
   .controls :is(summary, input, select, button) { scroll-margin-top: 160px; }
-  .preview-area { position: static; max-height: none; overflow: visible; }
+  .preview-area { position: static; max-height: none; overflow: visible; padding-right: 0; }
   .paper-section, .path-section { grid-column: span 1; }
   .sliders-section, .specific-section { grid-column: 1 / -1; }
   .advanced-settings { grid-column: 1 / -1; }
