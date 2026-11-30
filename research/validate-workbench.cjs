@@ -366,6 +366,17 @@ function compareWithV100(targetLengths, currentResults) {
 }
 
 async function main() {
+const polylineTurns = (path) => path.points.slice(1, -1).map(([x, y], index) => {
+  const [beforeX, beforeY] = path.points[index];
+  const [afterX, afterY] = path.points[index + 2];
+  const first = Math.atan2(y - beforeY, x - beforeX);
+  const second = Math.atan2(afterY - y, afterX - x);
+  return (second - first + 3 * Math.PI) % (2 * Math.PI) - Math.PI;
+});
+const clearCornerShare = (path) => {
+  const turns = polylineTurns(path);
+  return turns.filter((turn) => Math.abs(turn) >= 50 * Math.PI / 180).length / turns.length;
+};
 const results = [];
 let seedReplaySnapshot = null;
 workbench.state.parameters.curve.targetLength = 1200;
@@ -451,8 +462,12 @@ for (const targetLength of [700, 4_885, 5_000, 1200]) {
     const coverageMessage = getElement("layout-feedback").textContent;
     assert(missingAreas > 0 ? coverageMessage.includes(`有 ${missingAreas} 區還沒走足`) : !coverageMessage.includes("還沒走足"),
       `Coverage feedback must match the number of areas still missing for ${targetLength} mm and seed ${seed}`);
-    assert(result.polyline.retainedTurns < result.polyline.sourceTurns,
-      `Polyline simplification did not reduce turns for seed ${seed}`);
+    if (targetLength >= 2400) {
+      assert(clearCornerShare(polyline) >= 0.8, `The long polyline must retain clear corners for seed ${seed}`);
+    } else {
+      assert(result.polyline.retainedTurns < result.polyline.sourceTurns,
+        `Polyline simplification did not reduce turns for seed ${seed}`);
+    }
     results.push(result);
   }
 }
@@ -619,15 +634,144 @@ assert(adoptedExport.conditions.curve.parameters.targetLength === fiveCrossingAd
   && adoptedExport.conditions.polyline.parameters.targetLength === fiveCrossingAdoptions.polyline
   && adoptedExport.conditions.curve.crossingTargetMet && adoptedExport.conditions.polyline.crossingTargetMet,
 "Unity JSON must export both adopted lengths and their validated crossing status");
+
+const longSingleCrossingCases = [];
+const savedPaper = { ...workbench.state.paper };
+for (const [orientation, width, height, seed] of [
+  ["landscape", 500, 353, 20261130],
+  ["portrait", 353, 500, 0xF057718C],
+]) {
+  Object.assign(workbench.state.paper, { orientation, width, height });
+  workbench.state.seed = seed;
+  for (const type of ["curve", "polyline"]) {
+    Object.assign(workbench.state.parameters[type], { targetLength: 4543, crossingTarget: 1, density: 3 });
+  }
+  workbench.regenerate(["curve", "polyline"], [], true);
+  const { conditions } = workbench.getJsonExport();
+  for (const type of ["curve", "polyline"]) {
+    const path = workbench.state.paths[type];
+    assert(path.satisfiesGeometryConstraints && path.analysis.intersections === 1
+      && path.analysis.minimumDistance >= 12 && path.coverage.count === 9
+      && Math.abs(path.actualLength - 4543) <= 4543 * 0.025,
+    `B3 ${orientation} ${type} must have one crossing and 12 mm clearance at the 4,543 mm setting`);
+    assert(type === "curve"
+      ? Math.abs(path.turnCount / path.actualLength * 100 - 3) <= 1
+      : clearCornerShare(path) >= 0.8,
+    `B3 ${orientation} ${type} must retain its intended smooth or angular character`);
+    const preview = elements.get(`${type}-preview`).innerHTML;
+    assert((preview.match(/class="crossing-marker"/g) ?? []).length === 1
+      && conditions[type].selfIntersectionCount === 1 && conditions[type].crossingTargetMet,
+    `B3 ${orientation} ${type} must expose one crossing in the preview and Unity JSON`);
+    longSingleCrossingCases.push({ orientation, seed, type, ...metrics(path) });
+  }
+}
+Object.assign(workbench.state.paper, savedPaper);
+const longLayoutVariety = [];
+const originalCrypto = context.crypto;
+for (const [targetLength, crossingTarget, density] of [[3196, 0, 4], [4414, 0, 4], [2514, 1, 2]]) {
+  workbench.state.seed = 11;
+  for (const type of ["curve", "polyline"]) {
+    Object.assign(workbench.state.parameters[type], { targetLength, crossingTarget, density });
+  }
+  workbench.regenerate(["curve", "polyline"]);
+  const initialPaths = { ...workbench.state.paths };
+  context.crypto = {
+    getRandomValues(values) {
+      values[0] = 13;
+      return values;
+    },
+  };
+  elements.get("new-layout").listeners.click[0]();
+  for (const paths of [initialPaths, workbench.state.paths]) {
+    for (const type of ["curve", "polyline"]) {
+      const path = paths[type];
+      assert(path.satisfiesGeometryConstraints && path.analysis.intersections === crossingTarget
+        && path.analysis.minimumDistance >= 12 && path.coverage.count === 9
+        && Math.abs(path.actualLength - targetLength) <= targetLength * 0.025,
+      `Changing the B3 ${targetLength} mm ${type} with ${crossingTarget} crossings must preserve geometry`);
+      if (type === "polyline") {
+        assert(path.angularLongRoute && clearCornerShare(path) >= 0.8,
+          `The B3 ${targetLength} mm polyline must use clear corners throughout the sheet`);
+      }
+      longLayoutVariety.push({ crossingTarget, type, clearCornerShare: type === "polyline" ? clearCornerShare(path) : null, ...metrics(path) });
+    }
+    assert(JSON.stringify(paths.curve.vertices) !== JSON.stringify(paths.polyline.vertices),
+      "Long curves and polylines must use their respective layouts");
+  }
+  const turnPattern = (path) => {
+    const turns = polylineTurns(path).filter((turn) => Math.abs(turn) >= 50 * Math.PI / 180);
+    const signs = turns.map((turn) => turn > 0 ? "+" : "-");
+    const reflected = signs.map((sign) => sign === "+" ? "-" : "+");
+    return [signs.join(""), reflected.join(""), signs.reverse().join(""), reflected.reverse().join("")].sort()[0];
+  };
+  assert(turnPattern(initialPaths.polyline) !== turnPattern(workbench.state.paths.polyline),
+    "Changing the long polyline must change its turn sequence beyond a rotation, reflection or reversal");
+  if (targetLength === 3196) {
+    const { width, height, margin } = workbench.state.paper;
+    const majorTurnCells = (path) => {
+      const cells = [];
+      const atDistance = (distance) => workbench.subpathBetweenDistances(path, distance, distance)[0];
+      for (let distance = 12; distance < path.actualLength - 12; distance += 9) {
+        const [ax, ay] = atDistance(distance - 12);
+        const [x, y] = atDistance(distance);
+        const [bx, by] = atDistance(distance + 12);
+        const angle = Math.atan2(by - y, bx - x) - Math.atan2(y - ay, x - ax);
+        if (Math.abs((angle + 3 * Math.PI) % (2 * Math.PI) - Math.PI) < Math.PI / 4) continue;
+        const column = Math.floor(3 * (x - margin) / (width - 2 * margin));
+        const row = Math.floor(3 * (y - margin) / (height - 2 * margin));
+        cells.push(row * 3 + column);
+      }
+      return cells;
+    };
+    const initialTurns = majorTurnCells(initialPaths.curve);
+    const rerolledTurns = majorTurnCells(workbench.state.paths.curve);
+    assert([initialTurns, rerolledTurns].every((cells) => new Set(cells).size >= 6 && cells.includes(4))
+      && initialTurns.join(",") !== rerolledTurns.join(","),
+    "B3 3,196 mm curves must turn in the interior and distribute bends differently after a reroll");
+    const beforeWaveChange = workbench.state.paths.curve;
+    const waveHeight = workbench.state.parameters.curve.waveHeight;
+    workbench.updateSpecificParameter("curve", "waveHeight", 2);
+    workbench.flushScheduledRegeneration();
+    const afterWaveChange = workbench.state.paths.curve;
+    assert(afterWaveChange.attempt === beforeWaveChange.attempt && afterWaveChange.satisfiesGeometryConstraints
+      && afterWaveChange.effectiveWaveHeightMm < beforeWaveChange.effectiveWaveHeightMm,
+    "The wave control must reshape a winding curve while keeping its route when it still fits");
+    workbench.updateSpecificParameter("curve", "waveHeight", waveHeight);
+    workbench.flushScheduledRegeneration();
+  }
+  const rerolled = JSON.stringify(Object.values(workbench.state.paths).map((path) => path.points));
+  workbench.regenerate(["curve", "polyline"]);
+  assert(JSON.stringify(Object.values(workbench.state.paths).map((path) => path.points)) === rerolled,
+    "A rerolled long layout must be reproducible from its seed");
+}
+context.crypto = originalCrypto;
+for (const type of ["curve", "polyline"]) workbench.state.parameters[type].density = 4;
+
 workbench.state.selected = { curve: true, polyline: false };
 workbench.state.paths.curve = generatedCrossingPath;
-workbench.state.parameters.curve.crossingTarget = 2;
-generatedCrossingPath.parameters.crossingTarget = 2;
+workbench.updateCrossingTarget("curve", 2);
+workbench.cancelScheduledRegeneration();
+workbench.state.showGrid = true;
 workbench.render();
 const generatedUnmetLabel = elements.get("curve-crossings").textContent;
 const generatedUnmetClass = elements.get("curve-crossings").classList.contains("is-unmet");
-assert(generatedUnmetLabel.startsWith("交叉 1 / 目標 2 · 分布 ") && generatedUnmetClass,
-  "The preview must mark a generated route as unmet when the requested crossing count is changed to two");
+assert(generatedUnmetLabel.startsWith("候選交叉 1 / 目標 2 · 分布 ") && generatedUnmetClass
+  && !elements.get("curve-preview").innerHTML.includes('class="route-line curve"'),
+"A route with the wrong count must show a diagnostic and no drawable guide, including when the grid is on");
+assert(elements.get("export-json").disabled
+  && selectorElements["[data-export-pdf]"][0].disabled
+  && !selectorElements["[data-export-pdf]"][1].disabled,
+"A wrong crossing count must disable its PDF and the paired Unity JSON while leaving the matching PDF available");
+const downloadsBeforeWrongCount = downloadCaptures.length;
+workbench.exportPdf("curve");
+workbench.exportJson();
+assert(downloadCaptures.length === downloadsBeforeWrongCount, "Export actions must reject the path with the wrong crossing count");
+workbench.openPractice();
+workbench.setPracticeType("curve");
+assert(workbench.practice.type === "polyline" && elements.get("practice-dialog").open,
+  "Practice must use the matching route and refuse the route with the wrong crossing count");
+workbench.closePractice();
+workbench.state.showGrid = false;
 generatedCrossingCase.unmetLabel = generatedUnmetLabel;
 generatedCrossingCase.markedUnmetAfterTargetChange = generatedUnmetClass;
 workbench.state.minimumSpacing = 10000;
@@ -846,6 +990,10 @@ console.log(JSON.stringify({
     "B3 700 mm single and paired routes retain one valid crossing and 12 mm clearance, including after polyline simplification",
     "B3 1,200 mm curves and polylines retain four valid crossings and 12 mm clearance in both single and paired generation across two seeds",
     "fixed-seed B3 1,200 mm curve and polyline routes validate five crossings and let each measured length be adopted without changing the route",
+    "B3 4,543 mm routes in both orientations retain one crossing and 12 mm clearance",
+    "changing the B3 4,414 mm zero-crossing and 2,514 mm single-crossing routes changes the polyline's turn pattern",
+    "changing the B3 3,196 mm route redistributes the curve's major bends across the sheet, including the middle",
+    "crossing count mismatches block preview, practice and downloads",
     "an intentionally infeasible route still displays the constraint fallback warning",
     "crossing target inputs update one or both selected paths and expose per-cell percentages",
     "coverage feedback reflects the areas still missing and is omitted when all nine are visited",
@@ -866,6 +1014,8 @@ console.log(JSON.stringify({
   fourCrossingCases,
   fiveCrossingCases,
   fiveCrossingAdoptions,
+  longSingleCrossingCases,
+  longLayoutVariety,
   fallbackWarningCheck,
   seedReplayCheck,
   comparison: versionComparison.comparisons,
