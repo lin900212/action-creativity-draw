@@ -147,7 +147,7 @@ const virtualClock = { now: Date.now() };
 class TestDate extends Date {
   static now() { return virtualClock.now; }
 }
-const exposed = `globalThis.__workbench = { state, regenerate, getJsonExport, buildPdf, exportJson, exportPdf, updateCommonParameter, updateSpecificParameter, updateCrossingTarget, cancelScheduledRegeneration, flushScheduledRegeneration, paperChanged, handleOrientationChange, render, makeDashIntervals, subpathBetweenDistances, createCandidate, smoothExistingLayout, translateToPaper, scoreCandidate, layoutAttempts, measureCoverage, measureSegmentCells, analyzeGeometry, practice, openPractice, closePractice, resetPractice, setPracticeType, updatePracticeClock, handlePracticePointerDown, handlePracticePointerMove, endPracticeStroke };\nglobalThis.__testClock = { advance(milliseconds) { virtualClock.now += milliseconds; } };\n`;
+const exposed = `globalThis.__workbench = { state, regenerate, getJsonExport, buildPdf, routeShapeDifference, exportJson, exportPdf, updateCommonParameter, updateSpecificParameter, updateCrossingTarget, cancelScheduledRegeneration, flushScheduledRegeneration, paperChanged, handleOrientationChange, render, makeDashIntervals, subpathBetweenDistances, createCandidate, smoothExistingLayout, translateToPaper, scoreCandidate, layoutAttempts, measureCoverage, measureSegmentCells, analyzeGeometry, practice, openPractice, closePractice, resetPractice, setPracticeType, updatePracticeClock, handlePracticePointerDown, handlePracticePointerMove, endPracticeStroke };\nglobalThis.__testClock = { advance(milliseconds) { virtualClock.now += milliseconds; } };\n`;
 const instrumented = appSource.replace(initialGeneration, `${exposed}${initialGeneration}`);
 const context = vm.createContext({
   document,
@@ -635,6 +635,77 @@ assert(adoptedExport.conditions.curve.parameters.targetLength === fiveCrossingAd
   && adoptedExport.conditions.curve.crossingTargetMet && adoptedExport.conditions.polyline.crossingTargetMet,
 "Unity JSON must export both adopted lengths and their validated crossing status");
 
+const waveHeight = workbench.state.parameters.curve.waveHeight;
+for (const type of ["curve", "polyline"]) {
+  workbench.state.parameters[type].targetLength = 2400;
+}
+workbench.state.paths = { curve: null, polyline: null };
+workbench.regenerate(["curve", "polyline"]);
+const longFiveCrossingPaths = { ...workbench.state.paths };
+for (const type of ["curve", "polyline"]) {
+  const path = longFiveCrossingPaths[type];
+  assert(path.satisfiesGeometryConstraints && path.analysis.intersections === 5
+    && path.analysis.minimumDistance >= 12 && Math.abs(path.actualLength - 2400) <= 2400 * 0.08,
+  `The fixed-seed B3 2,400 mm ${type} must reach five crossings, clearance, and length tolerance`);
+}
+const waveHeightInput = elements.get("wave-height-range");
+waveHeightInput.value = "0";
+waveHeightInput.listeners.input[0]();
+workbench.flushScheduledRegeneration();
+const flattenedCurve = workbench.state.paths.curve;
+const originalCurve = longFiveCrossingPaths.curve;
+assert(originalCurve.effectiveWaveHeightMm > 0 && flattenedCurve.effectiveWaveHeightMm === 0
+  && JSON.stringify(flattenedCurve.points) !== JSON.stringify(originalCurve.points)
+  && flattenedCurve.satisfiesGeometryConstraints && flattenedCurve.analysis.intersections === 5,
+"The wave height control must reshape the paired five-crossing curve and retain valid geometry");
+assert(flattenedCurve.analysis.intersectionPoints.every(([x, y], index) => {
+  const [originalX, originalY] = originalCurve.analysis.intersectionPoints[index];
+  return Math.hypot(x - originalX, y - originalY) < 0.5;
+}) && workbench.state.paths.polyline === longFiveCrossingPaths.polyline,
+"Adjusting wave height must retain the crossing locations and the paired polyline");
+const longFiveCrossingCases = Object.fromEntries(Object.entries(longFiveCrossingPaths)
+  .map(([type, path]) => [type, metrics(path)]));
+workbench.state.parameters.curve.waveHeight = waveHeight;
+
+const twoCrossingTypes = ["curve", "polyline"];
+for (const type of twoCrossingTypes) {
+  Object.assign(workbench.state.parameters[type], { targetLength: 1200, crossingTarget: 2, density: 4 });
+}
+workbench.state.seed = 20261129;
+workbench.regenerate(twoCrossingTypes);
+const distinctTwoCrossingPaths = { curve: [], polyline: [] };
+const twoCrossingCases = [];
+const savedCrypto = context.crypto;
+for (const seed of [20261130, 20261201, 13, 23, 71]) {
+  context.crypto = { getRandomValues(values) { values[0] = seed; return values; } };
+  elements.get("new-layout").listeners.click[0]();
+  for (const type of twoCrossingTypes) {
+    const path = workbench.state.paths[type];
+    assert(path.satisfiesGeometryConstraints && path.analysis.intersections === 2
+      && path.analysis.minimumDistance >= 12 && path.fits
+      && path.analysis.contactCount === 0 && path.analysis.overlapCount === 0 && path.analysis.junctionCount === 0
+      && path.analysis.crossingDiagnostics.every((crossing) => crossing.angleDegrees >= 65
+        && crossing.approachDepartureTurnDegrees <= 30 && crossing.accessDistanceMm >= 18),
+    `Changing to seed ${seed} must finalize a valid B3 two-crossing ${type}`);
+    if (distinctTwoCrossingPaths[type].every((previous) => workbench.routeShapeDifference(previous, path) >= 24)) {
+      distinctTwoCrossingPaths[type].push(path);
+    }
+    twoCrossingCases.push({ seed: path.seed, type, ...metrics(path) });
+  }
+}
+context.crypto = savedCrypto;
+for (const type of twoCrossingTypes) {
+  assert(distinctTwoCrossingPaths[type].length >= 3,
+    `Five changes must yield at least three measurably different two-crossing ${type} shapes`);
+}
+const lastTwoCrossingPaths = { ...workbench.state.paths };
+workbench.state.paths = { curve: null, polyline: null };
+workbench.regenerate(twoCrossingTypes);
+for (const type of twoCrossingTypes) {
+  assert(JSON.stringify(workbench.state.paths[type].points) === JSON.stringify(lastTwoCrossingPaths[type].points),
+    `The selected two-crossing ${type} seed must replay the same geometry`);
+}
+
 const longSingleCrossingCases = [];
 const savedPaper = { ...workbench.state.paper };
 for (const [orientation, width, height, seed] of [
@@ -990,6 +1061,8 @@ console.log(JSON.stringify({
     "B3 700 mm single and paired routes retain one valid crossing and 12 mm clearance, including after polyline simplification",
     "B3 1,200 mm curves and polylines retain four valid crossings and 12 mm clearance in both single and paired generation across two seeds",
     "fixed-seed B3 1,200 mm curve and polyline routes validate five crossings and let each measured length be adopted without changing the route",
+    "fixed-seed B3 2,400 mm routes validate five crossings and curve wave height changes retain the crossing locations",
+    "five layout changes produce at least three distinct valid B3 two-crossing shapes for each path type",
     "B3 4,543 mm routes in both orientations retain one crossing and 12 mm clearance",
     "changing the B3 4,414 mm zero-crossing and 2,514 mm single-crossing routes changes the polyline's turn pattern",
     "changing the B3 3,196 mm route redistributes the curve's major bends across the sheet, including the middle",
@@ -1013,6 +1086,9 @@ console.log(JSON.stringify({
   generatedCrossingCase,
   fourCrossingCases,
   fiveCrossingCases,
+  longFiveCrossingCases,
+  twoCrossingCases,
+  distinctTwoCrossingCounts: Object.fromEntries(twoCrossingTypes.map((type) => [type, distinctTwoCrossingPaths[type].length])),
   fiveCrossingAdoptions,
   longSingleCrossingCases,
   longLayoutVariety,
