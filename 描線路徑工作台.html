@@ -444,7 +444,7 @@ button:disabled { opacity: .48; cursor: default; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
 }
-    </style>
+</style>
   </head>
   <body>
     <header class="topbar">
@@ -2475,34 +2475,74 @@ button:disabled { opacity: .48; cursor: default; }
     return Math.max(0, limit);
   }
 
-  function crossingConnectorCount(length, parameters, type, maximum = 3) {
+  function crossingConnectorCount(length, parameters, maximum = 12) {
     const density = Math.max(0.5, parameters.density ?? 4);
-    const referenceLength = type === "curve"
-      ? Math.max(88, (parameters.curveLength ?? 28) * 3)
-      : Math.max(88, 360 / density);
-    return Math.max(1, Math.min(maximum, Math.round(length / referenceLength * density / 4)));
+    const spacingVariation = Math.max(0, Math.min(100, parameters.spacingVariation ?? 50)) / 100;
+    const requested = length * density * (0.45 + spacingVariation * 0.35)
+      * (parameters.crossingRouteTurnScale ?? 1) / 100;
+    const minimumBendSpacing = Math.max(state.minimumSpacing * 1.5, 100 / density);
+    const spacingLimit = Math.max(1, Math.floor(length / minimumBendSpacing));
+    return Math.max(1, Math.min(maximum, spacingLimit, Math.round(requested)));
   }
 
   function connectorAmplitude(parameters, type, limit) {
-    const setting = type === "curve"
-      ? Math.min((parameters.waveHeight ?? 0) * 1.4, state.minimumSpacing * 0.25)
-      : 12 + (parameters.amplitudeVariation ?? 45) * 0.22;
+    const setting = parameters.amplitude ?? 20;
     return Math.max(0, Math.min(limit, setting));
+  }
+
+  function mixedBendScales(count, random, parameters) {
+    const amplitudeVariation = Math.max(0, Math.min(100, parameters.amplitudeVariation ?? 45)) / 100;
+    const spacingVariation = Math.max(0, Math.min(100, parameters.spacingVariation ?? 50)) / 100;
+    const smallScale = 0.38 - amplitudeVariation * 0.2;
+    const largeScale = 0.62 + amplitudeVariation * 0.22;
+    const groupSpread = 0.12 + amplitudeVariation * 0.1;
+    const maximumGroupSize = 1 + Math.round(spacingVariation * 3);
+    const scales = [];
+    let previousGroupScale = null;
+
+    while (scales.length < count) {
+      const groupSize = Math.min(count - scales.length, 1 + Math.floor(random() * maximumGroupSize));
+      const requestedGroupScale = random() < 0.5 ? smallScale : largeScale;
+      const groupScale = requestedGroupScale === previousGroupScale
+        ? (requestedGroupScale === smallScale ? largeScale : smallScale)
+        : requestedGroupScale;
+      for (let index = 0; index < groupSize; index += 1) {
+        const spread = (random() - 0.5) * groupSpread;
+        scales.push(Math.max(0.12, Math.min(0.96, groupScale + spread)));
+      }
+      previousGroupScale = groupScale;
+    }
+
+    if (count > 1) {
+      const hasSmall = scales.some((scale) => scale < 0.5);
+      const hasLarge = scales.some((scale) => scale >= 0.5);
+      if (!hasSmall) scales[scales.length - 1] = smallScale;
+      if (!hasLarge) scales[scales.length - 1] = largeScale;
+    }
+    return scales;
   }
 
   function makeWanderedConnector(start, end, area, random, parameters, type, maximumOffset, maximumKnots = 3) {
     const length = distance(start, end);
     if (length < 34) return [start, end];
-    const count = crossingConnectorCount(length, parameters, type, maximumKnots);
+    const count = crossingConnectorCount(length, parameters, maximumKnots);
+    const bendScales = mixedBendScales(count, random, parameters);
     const normal = [-(end[1] - start[1]) / length, (end[0] - start[0]) / length];
-    const progressJitter = Math.min(0.09, 0.025 + (parameters.spacingVariation ?? 50) / 1000);
+    const progressJitter = Math.min(0.16, 0.28 / (count + 1));
     const inset = Math.max(6, state.minimumSpacing * 0.75);
     const points = [start];
+    const bendFlipChance = type === "curve" ? 0.42 : 0.68;
+    let bendSign = random() < 0.5 ? -1 : 1;
     for (let index = 1; index <= count; index += 1) {
       const fraction = Math.max(0.08, Math.min(0.92,
         index / (count + 1) + (random() - 0.5) * progressJitter));
-      const offset = (random() * 2 - 1) * maximumOffset
-        * (0.58 + random() * 0.42);
+      if (random() < bendFlipChance) bendSign *= -1;
+      const bend = bendSign * maximumOffset * bendScales[index - 1];
+      const fineAmplitude = type === "curve"
+        ? Math.min(parameters.waveHeight ?? 0, state.minimumSpacing * 0.25, maximumOffset * 0.15)
+        : 0;
+      const offset = Math.max(-maximumOffset, Math.min(maximumOffset,
+        bend + (random() * 2 - 1) * fineAmplitude));
       const x = start[0] + (end[0] - start[0]) * fraction + normal[0] * offset;
       const y = start[1] + (end[1] - start[1]) * fraction + normal[1] * offset;
       points.push([
@@ -2524,17 +2564,17 @@ button:disabled { opacity: .48; cursor: default; }
 
     const innerHeight = tail[1] - lead[1];
     if (type === "polyline") {
-      const count = Math.max(1, Math.min(4,
-        Math.round(innerHeight / Math.max(80, (parameters.curveLength ?? 28) * 3)
-          * Math.max(0.6, parameters.density ?? 4) / 4)));
+      const count = crossingConnectorCount(innerHeight, parameters, 10);
       const offsetLimit = connectorAmplitude(parameters, type,
         Math.min(58, area.width * 0.17, state.minimumSpacing * 2 + innerHeight * 0.2));
+      const bendScales = mixedBendScales(count, random, parameters);
       const points = [first.point, lead];
       for (let index = 1; index <= count; index += 1) {
         const fraction = index / (count + 1) + (random() - 0.5) * 0.08;
         const amount = Math.max(0.08, Math.min(0.92, fraction));
         const centerX = lead[0] + (tail[0] - lead[0]) * amount;
-        const x = centerX + (random() * 2 - 1) * offsetLimit;
+        const offset = (random() < 0.5 ? -1 : 1) * offsetLimit * bendScales[index - 1];
+        const x = centerX + offset;
         points.push([
           Math.max(area.x + 8, Math.min(area.x + area.width - 8, x)),
           lead[1] + innerHeight * amount,
@@ -2547,9 +2587,9 @@ button:disabled { opacity: .48; cursor: default; }
     const firstControl = [lead[0], lead[1] + innerHeight * (0.24 + random() * 0.2)];
     const secondControl = [tail[0], tail[1] - innerHeight * (0.24 + random() * 0.2)];
     const phase = random() * Math.PI * 2;
-    const cycleCount = Math.max(1, Math.min(2,
-      Math.round(verticalGap / Math.max(80, (parameters.curveLength ?? 28) * 3)
-        * Math.max(0.6, parameters.density ?? 4) / 4)));
+    const maximumSafeCycles = Math.max(1, Math.floor(innerHeight / Math.max(36, state.minimumSpacing * 3)));
+    const cycleCount = Math.max(1, Math.min(6, maximumSafeCycles,
+      Math.round(crossingConnectorCount(innerHeight, parameters, 12) / 2)));
     const base = [];
     for (let step = 0; step <= 32; step += 1) {
       const amount = step / 32;
@@ -2562,13 +2602,15 @@ button:disabled { opacity: .48; cursor: default; }
       base.push([x, y, wave]);
     }
     const safeInset = Math.max(32, state.minimumSpacing + 32);
+    const requestedWaveAmplitude = Math.min((parameters.waveHeight ?? 0) * 2.6,
+      (parameters.amplitude ?? 20) * 0.45, area.width * 0.1, innerHeight * 0.12);
     const waveLimit = base.reduce((limit, [x, , wave]) => {
       if (Math.abs(wave) < 1e-6) return limit;
       const available = wave > 0
         ? area.x + area.width - safeInset - x
         : x - area.x - safeInset;
       return Math.min(limit, Math.max(0, available / Math.abs(wave)));
-    }, connectorAmplitude(parameters, type, Math.min(44, area.width * 0.12)));
+    }, Math.min(requestedWaveAmplitude, area.width * 0.1, innerHeight * 0.12));
     const amplitude = Math.max(0, waveLimit);
     return {
       points: [first.point, ...base.map(([x, y, wave]) => [x + amplitude * wave, y]), second.point],
@@ -2578,6 +2620,12 @@ button:disabled { opacity: .48; cursor: default; }
 
   function makeDistributedCrossingRoute(targetLength, crossingTarget, attempt, type, parameters) {
     const area = drawingArea();
+    const routeLengthEstimate = area.width * crossingTarget + area.height;
+    const routeParameters = {
+      ...parameters,
+      crossingRouteTurnScale: Math.max(1, targetLength / routeLengthEstimate)
+        * (type === "curve" ? (targetLength >= 2400 ? 0.18 : 0.76) : 1),
+    };
     const layoutRandom = createRandom(seedForAttempt(state.seed, attempt));
     const shapeSeed = seedForAttempt(state.seed ^ (type === "curve" ? 0x9e3779b9 : 0x85ebca6b), attempt);
     const random = createRandom(shapeSeed);
@@ -2585,7 +2633,7 @@ button:disabled { opacity: .48; cursor: default; }
     if (placements.length < 2) return null;
     const crossingBands = [];
     for (let index = 0; index < placements.length - 1; index += 1) {
-      const band = makeCrossingBand(placements[index], placements[index + 1], area, random, parameters, type);
+      const band = makeCrossingBand(placements[index], placements[index + 1], area, random, routeParameters, type);
       if (!band) return null;
       crossingBands.push(band);
     }
@@ -2625,14 +2673,15 @@ button:disabled { opacity: .48; cursor: default; }
         index + 1 < placements.length ? placements[index + 1].point[1] - placement.point[1] : Infinity,
         area.height * 0.32,
       );
-      const railAmplitude = connectorAmplitude(parameters, type,
-        Math.min(type === "curve" ? 38 : 54, Math.max(0, nearestGap * 0.31), area.height * 0.12));
+      const railAmplitude = connectorAmplitude(routeParameters, type,
+        Math.min(type === "curve" ? 36 : 58,
+          Math.max(0, nearestGap * (type === "curve" ? 0.2 : 0.4)), area.height * (type === "curve" ? 0.08 : 0.14)));
       const toBefore = makeWanderedConnector([fromX, placement.point[1]], before, area, random,
-        parameters, type, railAmplitude, type === "curve" ? 4 : 3);
+        routeParameters, type, railAmplitude, 12);
       toBefore.slice(1).forEach((point) => append(forward, point));
       append(forward, placement.point);
       const fromAfter = makeWanderedConnector(after, [toX, placement.point[1]], area, random,
-        parameters, type, railAmplitude, type === "curve" ? 4 : 3);
+        routeParameters, type, railAmplitude, 12);
       append(forward, after);
       fromAfter.slice(1).forEach((point) => append(forward, point));
       append(forward, [toX, placement.point[1]]);
@@ -2641,7 +2690,7 @@ button:disabled { opacity: .48; cursor: default; }
         const connectorLimit = Math.min(area.width * 0.27,
           (placements[index + 1].point[1] - placement.point[1]) * 0.42, 88);
         const connector = makeWanderedConnector([toX, placement.point[1]], nextPoint, area, random,
-          parameters, type, connectorAmplitude(parameters, type, connectorLimit), type === "curve" ? 3 : 2);
+          routeParameters, type, connectorAmplitude(routeParameters, type, connectorLimit), 12);
         connector.slice(1).forEach((point) => append(forward, point));
       }
     });
@@ -2651,8 +2700,8 @@ button:disabled { opacity: .48; cursor: default; }
     const firstApproach = [firstPoint[0], firstPoint[1] - 18];
     const spineEnd = [Math.max(area.x + startInset, Math.min(area.x + area.width - startInset,
       firstPoint[0] + (random() - 0.5) * area.width * 0.3)), area.y + startInset];
-    const topConnector = makeWanderedConnector(spineEnd, firstApproach, area, random, parameters, type,
-      connectorAmplitude(parameters, type, Math.min(42, area.width * 0.14)), type === "curve" ? 3 : 2);
+    const topConnector = makeWanderedConnector(spineEnd, firstApproach, area, random, routeParameters, type,
+      connectorAmplitude(routeParameters, type, Math.min(42, area.width * 0.14)), 12);
     const spine = [...topConnector, firstPoint];
     crossingBands.forEach((band) => band.points.slice(1).forEach((point) => append(spine, point)));
     const lastSweepEnd = forward.at(-1);
@@ -2661,10 +2710,10 @@ button:disabled { opacity: .48; cursor: default; }
     const bottomBend = [lastSweepEnd[0] + (lastPoint[0] - lastSweepEnd[0]) * (0.28 + random() * 0.44),
       lastPoint[1] + bottomDepth];
     const lastApproach = [lastPoint[0], lastPoint[1] + 18];
-    const bottomConnector = makeWanderedConnector(lastSweepEnd, bottomBend, area, random, parameters, type,
-      connectorAmplitude(parameters, type, Math.min(10, bottomDepth * 0.16)), 1);
-    const returnToCrossing = makeWanderedConnector(bottomBend, lastApproach, area, random, parameters, type,
-      connectorAmplitude(parameters, type, Math.min(10, bottomDepth * 0.16)), 1);
+    const bottomConnector = makeWanderedConnector(lastSweepEnd, bottomBend, area, random, routeParameters, type,
+      connectorAmplitude(routeParameters, type, Math.min(10, bottomDepth * 0.16)), 1);
+    const returnToCrossing = makeWanderedConnector(bottomBend, lastApproach, area, random, routeParameters, type,
+      connectorAmplitude(routeParameters, type, Math.min(10, bottomDepth * 0.16)), 1);
     const vertices = [...forward, ...bottomConnector.slice(1), ...returnToCrossing.slice(1), lastPoint,
       ...spine.slice(0, -1).reverse()];
     const measuredLength = geometryLength(vertices);
@@ -2692,8 +2741,225 @@ button:disabled { opacity: .48; cursor: default; }
     };
   }
 
+  function makeLongDistributedCrossingRoute(targetLength, attempt, type, parameters) {
+    const paperArea = drawingArea();
+    const rotate = paperArea.width > paperArea.height;
+    const area = rotate ? { ...paperArea, width: paperArea.height, height: paperArea.width } : paperArea;
+    const cellWidth = area.width / 3;
+    const cellHeight = area.height / 3;
+    const xBounds = [area.x, area.x + cellWidth, area.x + cellWidth * 2, area.x + area.width];
+    const yBounds = [area.y, area.y + cellHeight, area.y + cellHeight * 2, area.y + area.height];
+    const random = createRandom(seedForAttempt(state.seed ^ (type === "curve" ? 0x9e3779b9 : 0x85ebca6b), attempt));
+    const density = Math.max(0.5, parameters.density ?? 4);
+    const wavelength = Math.max(200 / density, type === "curve" ? parameters.curveLength * 1.15 : 0);
+    const waveAmplitude = type === "curve"
+      ? Math.min(3, parameters.waveHeight, parameters.amplitude * 0.4)
+      : Math.min(8, parameters.amplitude * 0.4);
+    const curveLength = Math.min(parameters.curveLength, wavelength * 0.5);
+    const topCenter = [area.x + cellWidth / 2, area.y + cellHeight / 2];
+    const bottomCenter = [area.x + cellWidth * 2.5, area.y + cellHeight * 2.5];
+    const motifScale = 0.8;
+    const crossingMotif = (center, mirrorY) => {
+      const localPoints = [
+        [-40, -40], [0, 0], [40, 40], [60, 80], [-60, 80], [-40, 40], [0, 0], [40, -40],
+      ];
+      return localPoints.map(([x, y]) => [
+        center[0] + x * motifScale,
+        center[1] + y * motifScale * (mirrorY ? -1 : 1),
+      ]);
+    };
+    const topMotif = crossingMotif(topCenter, false);
+    const bottomMotif = crossingMotif(bottomCenter, true);
+    const topStartX = xBounds[1] + 45;
+    const topConnectorX = topCenter[0] + 68 * motifScale;
+    const leftX = xBounds[0] + 12;
+    const rightX = xBounds[3] - 12;
+    const bottomRightX = xBounds[2] - 12;
+    const topStartY = yBounds[0] + 12;
+    const bandPadding = state.minimumSpacing + 5;
+    const topEndY = yBounds[1] - bandPadding;
+    const middleStartY = yBounds[1] + bandPadding;
+    const middleEndY = yBounds[2] - bandPadding;
+    const bottomStartY = yBounds[2] + bandPadding;
+    const bottomEndY = bottomCenter[1] + 32 * motifScale;
+    const minimumTrackSpacing = state.minimumSpacing + (type === "curve" ? 5 : 2);
+    const topRowCounts = [2, 4, 6, 8, 10].filter((count) =>
+      (topEndY - topStartY) / (count - 1) >= minimumTrackSpacing);
+    const middleRowCounts = [2, 4, 6, 8, 10].filter((count) =>
+      (middleEndY - middleStartY) / (count - 1) >= minimumTrackSpacing);
+    const bottomRowCounts = [3, 5, 7, 9].filter((count) =>
+      (bottomEndY - bottomStartY) / (count - 1) >= minimumTrackSpacing);
+    const append = (points, point) => {
+      if (points.length === 0 || distance(points.at(-1), point) > 1e-5) points.push(point);
+    };
+    // Use the same wave phase and bend sizes across bands so neighboring
+    // passes do not bend toward one another. Fade the wave at each U-turn.
+    const cycles = Math.max(1, Math.round((rightX - leftX) / wavelength));
+    const bendScales = mixedBendScales(cycles, random, parameters);
+    const makeWaveProfile = (startX, endX) => {
+      const waveAt = (x) => {
+        const progress = Math.max(0, Math.min(1, (x - leftX) / (rightX - leftX))) * cycles;
+        if (progress >= cycles) return 0;
+        const cycle = Math.floor(progress);
+        const withinCycle = progress - cycle;
+        const quarter = withinCycle * 4;
+        const segment = Math.floor(quarter);
+        const fraction = quarter - segment;
+        const scale = 0.55 + bendScales[cycle] * 0.75;
+        const offsets = [0, waveAmplitude * scale, 0, -waveAmplitude * scale, 0];
+        const taper = Math.max(0, Math.min(1, (x - startX) / 20, (endX - x) / 20));
+        return (offsets[segment] + (offsets[segment + 1] - offsets[segment]) * fraction) * taper;
+      };
+      const appendSweep = (points, sweepStartX, sweepEndX, baseY) => {
+        const positions = [sweepStartX];
+        for (let cycle = 0; cycle < cycles; cycle += 1) {
+          for (const quarter of [1, 2, 3]) {
+            const x = leftX + (cycle + quarter / 4) * (rightX - leftX) / cycles;
+            // Avoid short spline spans that amplify control-point rounding on export.
+            if (x > Math.min(sweepStartX, sweepEndX) + 5
+              && x < Math.max(sweepStartX, sweepEndX) - 5) positions.push(x);
+          }
+        }
+        positions.push(sweepEndX);
+        positions.sort((first, second) => sweepStartX <= sweepEndX ? first - second : second - first);
+        positions.forEach((x) => append(points, [x, baseY + waveAt(x)]));
+      };
+      return { waveAt, appendSweep };
+    };
+    const appendSemicircle = (points, centerX, firstY, secondY, side) => {
+      const radius = (secondY - firstY) / 2;
+      const centerY = (firstY + secondY) / 2;
+      const steps = Math.max(4, Math.ceil(Math.PI * radius / 8));
+      for (let step = 1; step <= steps; step += 1) {
+        const progress = step / steps;
+        const angle = side === "right"
+          ? -Math.PI / 2 + Math.PI * progress
+          : -Math.PI / 2 - Math.PI * progress;
+        append(points, [centerX + radius * Math.cos(angle), centerY + radius * Math.sin(angle)]);
+      }
+    };
+    const evenlySpacedRows = (start, end, count) => Array.from({ length: count }, (_, index) =>
+      start + (end - start) * index / (count - 1));
+    const routes = [];
+
+    for (const topRowCount of topRowCounts) {
+      for (const middleRowCount of middleRowCounts) {
+        for (const bottomRowCount of bottomRowCounts) {
+          const points = [...topMotif];
+          const topSpacing = (topEndY - topStartY) / (topRowCount - 1);
+          const middleSpacing = (middleEndY - middleStartY) / (middleRowCount - 1);
+          const bottomSpacing = (bottomEndY - bottomStartY) / (bottomRowCount - 1);
+          const topLeftX = topStartX + topSpacing / 2;
+          const topRightX = rightX - topSpacing / 2;
+          const middleLeftX = leftX + middleSpacing / 2;
+          const middleRightX = rightX - middleSpacing / 2;
+          const bottomLeftX = leftX + bottomSpacing / 2;
+          const bottomTrackRightX = bottomRightX - bottomSpacing / 2;
+          if (topRightX - topLeftX < minimumTrackSpacing
+            || middleRightX - topLeftX < minimumTrackSpacing
+            || bottomTrackRightX - bottomLeftX < minimumTrackSpacing) continue;
+          const topWave = makeWaveProfile(topLeftX, topRightX);
+          const middleWave = makeWaveProfile(topLeftX, middleRightX);
+          const bottomWave = makeWaveProfile(bottomLeftX, bottomTrackRightX);
+          append(points, [topConnectorX, topMotif.at(-1)[1]]);
+          append(points, [topConnectorX, topStartY + topWave.waveAt(topConnectorX)]);
+          append(points, [topLeftX, topStartY + topWave.waveAt(topLeftX)]);
+
+          const topRows = evenlySpacedRows(topStartY, topEndY, topRowCount);
+          topRows.forEach((y, index) => {
+            topWave.appendSweep(points, index % 2 === 0 ? topLeftX : topRightX,
+              index % 2 === 0 ? topRightX : topLeftX, y);
+            if (index + 1 < topRows.length) {
+              appendSemicircle(points, index % 2 === 0 ? topRightX : topLeftX,
+                y, topRows[index + 1], index % 2 === 0 ? "right" : "left");
+            }
+          });
+
+          append(points, [topLeftX, middleStartY + middleWave.waveAt(topLeftX)]);
+          const middleRows = evenlySpacedRows(middleStartY, middleEndY, middleRowCount);
+          middleRows.forEach((y, index) => {
+            middleWave.appendSweep(points, index === 0 ? topLeftX : index % 2 === 0 ? middleLeftX : middleRightX,
+              index % 2 === 0 ? middleRightX : middleLeftX, y);
+            if (index + 1 < middleRows.length) {
+              appendSemicircle(points, index % 2 === 0 ? middleRightX : middleLeftX,
+                y, middleRows[index + 1], index % 2 === 0 ? "right" : "left");
+            }
+          });
+
+          // Enter the lower band traveling forward, even when its U-turns
+          // are tighter than the middle band's.
+          const bottomEntryX = Math.max(bottomLeftX, points.at(-1)[0]);
+          if (bottomTrackRightX - bottomEntryX < minimumTrackSpacing) continue;
+          append(points, [bottomEntryX, bottomStartY + bottomWave.waveAt(bottomEntryX)]);
+          const bottomRows = evenlySpacedRows(bottomStartY, bottomEndY, bottomRowCount);
+          bottomRows.forEach((y, index) => {
+            bottomWave.appendSweep(points, index === 0 ? bottomEntryX : index % 2 === 0 ? bottomLeftX : bottomTrackRightX,
+              index % 2 === 0 ? bottomTrackRightX : bottomLeftX, y);
+            if (index + 1 < bottomRows.length) {
+              appendSemicircle(points, index % 2 === 0 ? bottomTrackRightX : bottomLeftX,
+                y, bottomRows[index + 1], index % 2 === 0 ? "right" : "left");
+            }
+          });
+
+          append(points, bottomMotif[0]);
+          bottomMotif.slice(1).forEach((point) => append(points, point));
+          const rawLength = geometryLength(points);
+          const paperPoints = rotate ? points.map(([x, y]) =>
+            [area.x + area.height - (y - area.y), area.y + x - area.x]) : points;
+          routes.push({ points: paperPoints, rawLength });
+        }
+      }
+    }
+
+    if (routes.length === 0) return null;
+    const expectedRawLength = targetLength * (type === "curve" ? 1.06 : 1.01);
+    routes.sort((first, second) => Math.abs(first.rawLength - expectedRawLength)
+      - Math.abs(second.rawLength - expectedRawLength));
+    const finalists = routes.slice(0, type === "curve" ? 8 : 1);
+    let best = null;
+    for (const route of finalists) {
+      const curveGeometry = type === "curve"
+        ? makeCurveGeometry(route.points, curveLength, parameters.asymmetry, 0)
+        : null;
+      const measuredLength = curveGeometry ? geometryLength(curveGeometry.points) : route.rawLength;
+      const candidate = { ...route, curveGeometry, measuredLength };
+      if (!best || Math.abs(candidate.measuredLength - targetLength) < Math.abs(best.measuredLength - targetLength)) {
+        best = candidate;
+      }
+    }
+
+    const vertices = best.points;
+    const headings = vertices.slice(1).map((point, index) => {
+      const degrees = headingDegrees(vertices[index], point);
+      return ((Math.round(degrees / DEGREES_PER_SECTOR) % DIRECTION_SECTORS) + DIRECTION_SECTORS) % DIRECTION_SECTORS;
+    });
+    const turns = vertices.slice(1, -1)
+      .map((point, index) => turnDegrees(vertices[index], point, vertices[index + 2]))
+      .filter((angle) => angle >= 0.05);
+    return {
+      vertices,
+      headings,
+      turnCount: turns.length,
+      directionCount: new Set(headings).size,
+      directionSectors: [...new Set(headings)].sort((first, second) => first - second),
+      plannedCrossingRoute: true,
+      angularCrossingRoute: type === "polyline",
+      plannedCrossingCells: rotate ? [2, 6] : [0, 8],
+      plannedActualLength: best.measuredLength,
+      effectiveWaveHeightMm: waveAmplitude,
+      curveLength,
+      ...(best.curveGeometry && { curveGeometry: best.curveGeometry }),
+      ...(Math.abs(best.measuredLength - targetLength) > Math.max(30, targetLength * 0.08)
+        && { plannedLengthExceedsTarget: true }),
+    };
+  }
+
   function makePlannedCrossingRoute(targetLength, crossingTarget, attempt, type, parameters) {
     if (crossingTarget < 1) return null;
+    if (crossingTarget === 2 && targetLength >= 2400) {
+      const longRoute = makeLongDistributedCrossingRoute(targetLength, attempt, type, parameters);
+      if (longRoute) return longRoute;
+    }
     if (crossingTarget > 1) return makeDistributedCrossingRoute(targetLength, crossingTarget, attempt, type, parameters);
 
     const source = [
@@ -2804,8 +3070,9 @@ button:disabled { opacity: .48; cursor: default; }
     const turnCount = reservedRoute?.turnCount ?? turnAngles.length;
     const vertices = reservedRoute?.vertices ?? makeVertices(headings, allocation.lengths);
     const curveGeometry = type === "curve"
-      ? balancedLongRoute?.curveGeometry ?? makeCurveGeometry(vertices, parameters.curveLength, parameters.asymmetry,
-        reservedRoute ? 0 : parameters.waveHeight)
+      ? balancedLongRoute?.curveGeometry ?? plannedCrossingRoute?.curveGeometry
+        ?? makeCurveGeometry(vertices, plannedCrossingRoute?.curveLength ?? parameters.curveLength, parameters.asymmetry,
+          reservedRoute ? 0 : parameters.waveHeight)
       : null;
     const points = curveGeometry?.points ?? vertices;
 
@@ -2840,12 +3107,13 @@ button:disabled { opacity: .48; cursor: default; }
       ...(plannedCrossingRoute && {
         plannedCrossingRoute: true,
         angularCrossingRoute: plannedCrossingRoute.angularCrossingRoute === true,
+        plannedCurveLength: plannedCrossingRoute.curveLength,
       }),
     };
   }
 
   function smoothExistingLayout(layout, parameters, spacingConflicts) {
-    const curveGeometry = makeCurveGeometry(layout.vertices, parameters.curveLength, parameters.asymmetry,
+    const curveGeometry = makeCurveGeometry(layout.vertices, layout.plannedCurveLength ?? parameters.curveLength, parameters.asymmetry,
       layout.balancedLongRoute || layout.plannedCrossingRoute ? 0 : parameters.waveHeight, spacingConflicts);
     return {
       ...layout,
@@ -4946,6 +5214,6 @@ button:disabled { opacity: .48; cursor: default; }
   updateAdvancedControls();
   regenerate(["curve", "polyline"]);
 })();
-    </script>
+</script>
   </body>
 </html>
