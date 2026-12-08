@@ -1,0 +1,442 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f4f1e9" />
+    <title>描線路徑工作台</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,400;6..72,500&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="#top" aria-label="描線路徑工作台首頁">
+        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
+        <span>描線研究工具</span>
+      </a>
+      <div class="topbar-meta">
+        <span class="online-dot" aria-hidden="true"></span>
+        <span>路徑設計工具</span>
+        <span class="meta-divider"></span>
+        <span id="seed-label" class="mono">SEED 00000000</span>
+      </div>
+    </header>
+
+    <main id="top" class="app-shell">
+      <section class="intro">
+        <div>
+          <h1>描線路徑<span>工作台</span></h1>
+          <p class="intro-copy">選紙、排路徑，再用紅筆試描三分鐘。定稿可匯出紙本 PDF 和 Unity JSON。</p>
+        </div>
+        <div class="intro-stamp" aria-label="毫米座標，一比一輸出">
+          <span>MM</span>
+          <span>1:1</span>
+        </div>
+      </section>
+
+      <div class="workspace">
+        <details class="compact-preview" open>
+          <summary>即時路徑預覽</summary>
+          <div class="compact-preview-papers">
+            <figure>
+              <svg id="curve-compact-preview" aria-hidden="true"><use href="#curve-preview" width="100%" height="100%" /></svg>
+              <figcaption><strong>曲線</strong> <span id="curve-compact-status"></span></figcaption>
+            </figure>
+            <figure>
+              <svg id="polyline-compact-preview" aria-hidden="true"><use href="#polyline-preview" width="100%" height="100%" /></svg>
+              <figcaption><strong>折線</strong> <span id="polyline-compact-status"></span></figcaption>
+            </figure>
+          </div>
+        </details>
+
+        <aside class="controls" aria-label="路徑和紙張設定">
+          <details id="paper-settings" class="control-section paper-section control-fold" open>
+            <summary class="section-heading"><h2>紙張版面</h2></summary>
+            <div class="control-fold-body">
+              <p class="control-fold-note">換紙會保留路徑的毫米尺寸。需要重排時，按「自動鋪滿紙面」。</p>
+
+              <label class="field-label" for="paper-format">紙張規格</label>
+              <select id="paper-format" class="select-control">
+                <option value="A4">A4 · 210 × 297 mm</option>
+                <option value="A3">A3 · 297 × 420 mm</option>
+                <option value="A2">A2 · 420 × 594 mm</option>
+                <option value="B4">B4 ISO · 250 × 353 mm</option>
+                <option value="B3-ISO" selected>B3 ISO · 353 × 500 mm</option>
+                <option value="B3-JIS">B3 JIS · 364 × 515 mm</option>
+                <option value="CUSTOM">自訂尺寸</option>
+              </select>
+
+              <div id="custom-size" class="custom-size" hidden>
+                <label class="field-label" for="paper-width">寬 × 高 <span>mm</span></label>
+                <div class="dimension-inputs">
+                  <input id="paper-width" class="number-control" type="number" min="100" max="1000" step="1" value="353" aria-label="紙張寬度，毫米" />
+                  <span aria-hidden="true">×</span>
+                  <input id="paper-height" class="number-control" type="number" min="100" max="1000" step="1" value="500" aria-label="紙張高度，毫米" />
+                </div>
+              </div>
+
+              <div class="orientation-row">
+                <span class="field-label">方向</span>
+                <div class="segmented" role="group" aria-label="紙張方向">
+                  <button type="button" class="segment-button is-active" data-orientation="portrait" aria-pressed="true">直式</button>
+                  <button type="button" class="segment-button" data-orientation="landscape" aria-pressed="false">橫式</button>
+                </div>
+              </div>
+
+              <div class="range-control compact-range">
+                <div class="range-heading">
+                  <label for="margin-range">頁邊距</label>
+                  <output id="margin-value" for="margin-range">18 mm</output>
+                </div>
+                <input id="margin-range" aria-describedby="margin-help" type="range" min="5" max="50" step="1" value="18" />
+              </div>
+              <p id="margin-help" class="control-help">紙邊要留多少空白。加大後，可畫範圍會縮小。</p>
+              <p id="paper-dimensions" class="paper-dimension-note mono">353 × 500 mm · B3 ISO</p>
+            </div>
+          </details>
+
+          <details id="path-selection" class="control-section path-section control-fold" open>
+            <summary class="section-heading"><h2>要調整哪一張？</h2></summary>
+            <div class="control-fold-body">
+              <p class="control-fold-note">可以只調一張，也可以兩張一起調。</p>
+              <div class="condition-list">
+                <label class="condition-option">
+                  <input id="select-curve" type="checkbox" checked />
+                  <span class="condition-swatch curve-swatch" aria-hidden="true"></span>
+                  <span class="condition-copy"><strong>曲線</strong><small>平滑彎道</small></span>
+                  <span class="check-mark" aria-hidden="true">✓</span>
+                </label>
+                <label class="condition-option">
+                  <input id="select-polyline" type="checkbox" checked />
+                  <span class="condition-swatch polyline-swatch" aria-hidden="true"></span>
+                  <span class="condition-copy"><strong>折線</strong><small>明確轉角</small></span>
+                  <span class="check-mark" aria-hidden="true">✓</span>
+                </label>
+              </div>
+              <p id="selection-note" class="selection-note" aria-live="polite">調整共用設定時，兩張會一起更新。</p>
+            </div>
+          </details>
+
+          <details id="common-controls" class="control-section sliders-section control-fold" open>
+            <summary class="section-heading"><h2>線要多長、彎要多密？</h2></summary>
+            <div class="control-fold-body">
+
+              <div class="range-control length-control">
+                <div class="range-heading">
+                  <label for="length-number">目標線長</label>
+                  <div class="length-entry">
+                    <input id="length-number" class="number-control" type="number" min="300" max="5000" step="1" value="1200" aria-describedby="length-help" />
+                    <span>mm</span>
+                  </div>
+                  <output id="length-value" for="length-number length-range" hidden></output>
+                </div>
+                <input id="length-range" type="range" min="300" max="5000" step="1" value="1200" aria-label="目標線長，毫米" aria-describedby="length-help" />
+                <div class="quick-values" role="group" aria-label="常用線長">
+                  <button type="button" data-length="700">短版 700 mm</button>
+                  <button type="button" data-length="1200">鋪排 1,200 mm</button>
+                </div>
+                <p id="length-help" class="control-help">從起點走到終點的距離，最高可設定 5,000 mm（500 公分）。正式線長用三分鐘試描決定。</p>
+              </div>
+
+              <div class="range-control">
+                <div class="range-heading">
+                  <span class="control-unit">每 100 mm 彎幾次</span>
+                  <output id="density-value" for="density-range">4 次 / 100 mm</output>
+                </div>
+                <div class="quick-values density-options" role="group" aria-label="轉折密度">
+                  <button type="button" data-density="3">較疏</button>
+                  <button type="button" data-density="4">適中</button>
+                  <button type="button" data-density="5">較密</button>
+                </div>
+                <p class="control-help">較疏會多留長線段，較密會有更多短轉折。折線合併後的轉折會更少。</p>
+              </div>
+              <div class="layout-actions">
+                <button id="reflow-button" class="button-primary" type="button">自動鋪滿紙面</button>
+                <button id="new-layout" class="button-secondary" type="button">換一組路徑</button>
+              </div>
+              <p id="layout-feedback" class="control-help" role="status">鋪滿會讓路徑走過更多區域。換一組會用相同設定試另一種走法。</p>
+            </div>
+          </details>
+
+          <details id="advanced-path-settings" class="advanced-settings">
+            <summary><span class="advanced-icon" aria-hidden="true">＋</span> 進階路徑與交叉點設定</summary>
+            <div class="advanced-body">
+              <div id="curve-crossing-control" class="range-control crossing-target-control">
+                <div class="range-heading">
+                  <label for="curve-crossing-target">曲線目標交叉點</label>
+                </div>
+                <input id="curve-crossing-target" class="number-control crossing-target-input" type="number" min="0" step="1" value="0" />
+              </div>
+              <div id="polyline-crossing-control" class="range-control crossing-target-control" hidden>
+                <div class="range-heading">
+                  <label for="polyline-crossing-target">折線目標交叉點</label>
+                </div>
+                <input id="polyline-crossing-target" class="number-control crossing-target-input" type="number" min="0" step="1" value="0" />
+              </div>
+              <p class="control-help crossing-help">兩張都勾選時，輸入值會套用到兩張。交叉只計非相鄰線段的穿越。路徑須符合指定交點數才能預覽、試描與匯出。</p>
+              <div class="range-control">
+                <div class="range-heading">
+                  <label for="density-range">細調轉折密度</label>
+                  <span class="control-unit">每 100 mm</span>
+                </div>
+                <input id="density-range" type="range" min="2" max="6" step="0.5" value="4" aria-describedby="density-value" />
+              </div>
+              <div class="range-control">
+                <div class="range-heading">
+                  <label for="amplitude-range">局部線段長短</label>
+                  <output id="amplitude-value" for="amplitude-range">20 mm</output>
+                </div>
+                <input id="amplitude-range" type="range" min="10" max="42" step="1" value="20" aria-describedby="amplitude-help" />
+                <p id="amplitude-help" class="control-help">數值越大，局部長線和短線的差距越容易拉開。</p>
+              </div>
+              <div class="range-control">
+                <div class="range-heading">
+                  <label for="amplitude-variation-range">轉向和段長的變化</label>
+                  <output id="amplitude-variation-value" for="amplitude-variation-range">45%</output>
+                </div>
+                <input id="amplitude-variation-range" type="range" min="0" max="80" step="1" value="45" aria-describedby="variation-help" />
+                <p id="variation-help" class="control-help">數值越高，緩轉、急轉和長短段的變化越多。</p>
+              </div>
+              <div class="range-control">
+                <div class="range-heading">
+                  <label for="spacing-range">轉折疏密的變化</label>
+                  <output id="spacing-value" for="spacing-range">50%</output>
+                </div>
+                <input id="spacing-range" type="range" min="0" max="80" step="1" value="50" aria-describedby="spacing-help" />
+                <p id="spacing-help" class="control-help">數值越高，越容易出現一串短彎，接著一段較長的路。</p>
+              </div>
+              <section id="specific-controls" class="specific-section">
+                  <div class="section-heading">
+                    <div>
+                      <h3 id="specific-title">曲線設定</h3>
+                      <p id="specific-description">控制彎道銜接方式</p>
+                    </div>
+                  </div>
+
+                  <div id="curve-specific" class="specific-control-group">
+                    <div class="range-control">
+                      <div class="range-heading">
+                        <label for="wave-height-range">細彎高度</label>
+                        <output id="wave-height-value" for="wave-height-range">3.5 mm</output>
+                      </div>
+                      <input id="wave-height-range" aria-describedby="wave-height-help" type="range" min="0" max="10" step="0.5" value="3.5" />
+                      <p id="wave-height-help" class="control-help">曲線在局部中心走向兩側偏開的距離；調高後，小 S 彎更明顯。短段會自動縮小偏移。</p>
+                    </div>
+                    <div class="range-control">
+                      <div class="range-heading">
+                        <label for="curve-length-range">彎道延伸</label>
+                        <output id="curve-length-value" for="curve-length-range">28 mm</output>
+                      </div>
+                      <input id="curve-length-range" aria-describedby="curve-length-help" type="range" min="6" max="40" step="1" value="28" />
+                      <p id="curve-length-help" class="control-help">調高後，長短路段對彎勢的影響更明顯；調低後，轉彎較集中。</p>
+                    </div>
+                    <div class="range-control">
+                      <div class="range-heading">
+                        <label for="asymmetry-range">彎形偏向</label>
+                        <output id="asymmetry-value" for="asymmetry-range">20%</output>
+                      </div>
+                      <input id="asymmetry-range" aria-describedby="asymmetry-help" type="range" min="-80" max="80" step="1" value="20" />
+                      <p id="asymmetry-help" class="control-help">0 不偏左右。正負值會讓左右彎的延伸略有差異。</p>
+                    </div>
+                  </div>
+
+                  <div id="polyline-specific" class="specific-control-group" hidden>
+                    <div class="range-control">
+                      <div class="range-heading">
+                        <label for="simplification-range">合併折線小轉折</label>
+                        <output id="simplification-value" for="simplification-range">25%</output>
+                      </div>
+                      <input id="simplification-range" type="range" min="0" max="45" step="5" value="25" aria-describedby="simplification-help" />
+                      <p id="simplification-help" class="control-help">拉高後，小折角會合併成較長的直線。主要回彎保留，預覽會顯示實際合併數量。</p>
+                    </div>
+                    <div id="angle-control" class="range-control">
+                      <div class="range-heading">
+                        <label for="angle-range">轉向角度偏好</label>
+                        <output id="angle-value" for="angle-range">90°</output>
+                      </div>
+                      <input id="angle-range" aria-describedby="angle-help" type="range" min="60" max="135" step="1" value="90" />
+                      <p id="angle-help" class="control-help">數值越高，方向通常變得更急。每個折角可以不同。</p>
+                    </div>
+                  </div>
+
+                  <p id="specific-hint" class="specific-hint" hidden>請先勾選要調整的圖。</p>
+              </section>
+            </div>
+          </details>
+
+          <details id="line-spacing-settings" class="advanced-settings">
+            <summary><span class="advanced-icon" aria-hidden="true">＋</span> 虛線與路段間距</summary>
+            <div class="advanced-body">
+              <div class="range-control">
+                <div class="range-heading">
+                  <label for="minimum-spacing-range">最小線距</label>
+                  <output id="minimum-spacing-value" for="minimum-spacing-range">12 mm</output>
+                </div>
+                <input id="minimum-spacing-range" aria-describedby="minimum-spacing-help" type="range" min="6" max="28" step="1" value="12" />
+                <p id="minimum-spacing-help" class="control-help">兩段路在紙上擦身而過時，希望至少隔多遠。先試 12 mm。</p>
+              </div>
+              <div class="range-control">
+                <div class="range-heading">
+                  <label for="line-width-range">底線寬度</label>
+                  <output id="line-width-value" for="line-width-range">1.2 mm</output>
+                </div>
+                <input id="line-width-range" aria-describedby="line-width-help" type="range" min="0.4" max="2.4" step="0.1" value="1.2" />
+                <p id="line-width-help" class="control-help">灰色底線有多粗。</p>
+              </div>
+              <div class="range-control">
+                <div class="range-heading">
+                  <label for="dash-length-range">虛線長度</label>
+                  <output id="dash-length-value" for="dash-length-range">4.0 mm</output>
+                </div>
+                <input id="dash-length-range" aria-describedby="dash-length-help" type="range" min="2" max="10" step="0.5" value="4" />
+                <p id="dash-length-help" class="control-help">每一節灰色短線有多長。</p>
+              </div>
+              <div class="range-control">
+                <div class="range-heading">
+                  <label for="dash-gap-range">虛線間隔</label>
+                  <output id="dash-gap-value" for="dash-gap-range">3.0 mm</output>
+                </div>
+                <input id="dash-gap-range" aria-describedby="dash-gap-help" type="range" min="1" max="8" step="0.5" value="3" />
+                <p id="dash-gap-help" class="control-help">兩節短線之間留多長的空白。</p>
+              </div>
+
+            </div>
+          </details>
+
+        </aside>
+
+        <section id="preview-area" class="preview-area" aria-label="路徑預覽與匯出">
+          <div class="preview-toolbar">
+            <div>
+              <h2>紙張預覽</h2>
+            </div>
+            <div class="toolbar-actions">
+              <button id="open-practice" class="button-secondary practice-launch" type="button"><span aria-hidden="true">✎</span> 進入試描</button>
+              <button id="export-json" class="button-primary" type="button"><span aria-hidden="true">↓</span> 儲存 Unity JSON</button>
+            </div>
+          </div>
+
+          <div class="preview-note-row">
+            <span class="preview-note-icon" aria-hidden="true">i</span>
+            <p>九格分布以各格約占 11.1% 為目標。勾選後可查看各格線長比例。</p>
+            <label class="grid-toggle"><input id="show-grid" type="checkbox" /> 顯示九宮格</label>
+            <span id="page-size-chip" class="page-size-chip mono">B3 · 353 × 500 mm</span>
+          </div>
+
+          <div class="preview-grid">
+            <article class="path-card" data-path-card="curve">
+              <div class="path-card-header">
+                <div class="path-card-title">
+                  <span class="card-condition-dot curve-dot" aria-hidden="true"></span>
+                  <div><h3>曲線</h3><p>平滑 S 彎與細部轉折</p></div>
+                </div>
+                <span id="curve-status" class="status-pill">可描繪</span>
+              </div>
+              <div class="paper-stage">
+                <svg id="curve-preview" class="paper-svg" role="img" aria-label="曲線描繪路徑預覽"></svg>
+              </div>
+              <div class="metrics-grid" aria-label="曲線路徑測量值">
+                <div><span>線長</span><strong id="curve-metric-length">—</strong></div>
+                <div><span>轉折</span><strong id="curve-metric-turns">—</strong></div>
+                <div><span>走過紙面</span><strong id="curve-metric-coverage">—</strong></div>
+                <div><span>最小線距</span><strong id="curve-metric-spacing">—</strong></div>
+              </div>
+              <div class="actual-length-action" id="curve-actual-length-action" hidden>
+                <span>交叉與間距條件已通過</span>
+                <button id="curve-use-actual-length" class="button-adopt-length" type="button">採用實測線長</button>
+              </div>
+              <div class="card-footer">
+                <div class="path-direction-meta">
+                  <span id="curve-directions" class="direction-count"></span>
+                  <span id="curve-flatness" class="direction-count"></span>
+                  <span id="curve-crossings" class="crossing-count">交叉 0</span>
+                </div>
+                <button class="button-export" type="button" data-export-pdf="curve"><span aria-hidden="true">↓</span> 匯出曲線 PDF</button>
+              </div>
+            </article>
+
+            <article class="path-card" data-path-card="polyline">
+              <div class="path-card-header">
+                <div class="path-card-title">
+                  <span class="card-condition-dot polyline-dot" aria-hidden="true"></span>
+                  <div><h3>折線</h3><p>較長的直線與清楚的尖角</p></div>
+                </div>
+                <span id="polyline-status" class="status-pill">可描繪</span>
+              </div>
+              <div class="paper-stage">
+                <svg id="polyline-preview" class="paper-svg" role="img" aria-label="直線折線描繪路徑預覽"></svg>
+              </div>
+              <div class="metrics-grid" aria-label="折線路徑測量值">
+                <div><span>線長</span><strong id="polyline-metric-length">—</strong></div>
+                <div><span>轉折</span><strong id="polyline-metric-turns">—</strong></div>
+                <div><span>走過紙面</span><strong id="polyline-metric-coverage">—</strong></div>
+                <div><span>最小線距</span><strong id="polyline-metric-spacing">—</strong></div>
+              </div>
+              <div class="actual-length-action" id="polyline-actual-length-action" hidden>
+                <span>交叉與間距條件已通過</span>
+                <button id="polyline-use-actual-length" class="button-adopt-length" type="button">採用實測線長</button>
+              </div>
+              <div class="card-footer">
+                <div class="path-direction-meta">
+                  <span id="polyline-directions" class="direction-count"></span>
+                  <span id="polyline-simplified" class="direction-count"></span>
+                  <span id="polyline-crossings" class="crossing-count">交叉 0</span>
+                </div>
+                <button class="button-export" type="button" data-export-pdf="polyline"><span aria-hidden="true">↓</span> 匯出折線 PDF</button>
+              </div>
+            </article>
+          </div>
+
+          <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+
+          <footer class="workspace-footer">
+            <div class="legend"><span class="legend-line" aria-hidden="true"></span>預印底線 <span class="legend-start" aria-hidden="true"></span>描繪起點</div>
+            <p>PDF 請以「實際大小／100%」列印</p>
+          </footer>
+        </section>
+      </div>
+    </main>
+
+    <dialog id="practice-dialog" class="practice-dialog" aria-labelledby="practice-title">
+      <div class="practice-shell">
+        <header class="practice-header">
+          <div>
+            <p class="eyebrow">PEN TRIAL / 180 SEC</p>
+            <h2 id="practice-title">描線試描</h2>
+          </div>
+          <button id="close-practice" class="practice-close" type="button" aria-label="返回路徑設計">× <span>返回設計</span></button>
+        </header>
+        <div class="practice-content">
+          <div class="practice-board">
+            <div class="practice-paper-wrap">
+              <svg id="practice-canvas" class="practice-canvas" role="application" aria-label="使用指標或觸控筆沿著灰色虛線描繪。從綠色起點附近開始。"></svg>
+            </div>
+          </div>
+          <aside class="practice-tools">
+            <p class="practice-tool-label">選擇路徑</p>
+            <div class="practice-tabs" role="group" aria-label="選擇試描路徑">
+              <button type="button" data-practice-type="curve" class="is-active" aria-pressed="true">曲線</button>
+              <button type="button" data-practice-type="polyline" aria-pressed="false">折線</button>
+            </div>
+            <div class="practice-clock">
+              <span>描繪倒數</span>
+              <strong id="practice-timer" class="mono">03:00</strong>
+            </div>
+            <p id="practice-status" class="practice-status" role="status" aria-live="polite">等待從綠色起點開始</p>
+            <div class="practice-instructions">
+              <p>在綠色起點附近落筆，開始 180 秒倒數。</p>
+              <p>紅筆照實際位置書寫，不會吸附灰色虛線；抬筆後可從任意位置接著描。</p>
+              <p>支援滑鼠、觸控筆與觸控螢幕。</p>
+            </div>
+            <button id="reset-practice" class="button-primary practice-reset" type="button"><span aria-hidden="true">↻</span> 重新開始</button>
+            <div class="practice-legend"><span class="legend-line"></span>預印路徑 <span class="practice-red-line"></span>描繪筆跡</div>
+          </aside>
+        </div>
+      </div>
+    </dialog>
+
+    <script src="app.js"></script>
+  </body>
+</html>

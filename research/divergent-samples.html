@@ -1,0 +1,865 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>樣張｜發散曲線與死板折線</title>
+  <style>
+    :root{color-scheme:light;--paper:#f3f0e8;--sheet:#fffefa;--ink:#272b26;--soft:#636960;--faint:#92968d;--rule:#d8d5cc;--rust:#b94e37;--green:#55715d;--mono:ui-monospace,SFMono-Regular,Menlo,monospace;--serif:Georgia,'Noto Serif TC',serif;--sans:-apple-system,BlinkMacSystemFont,'PingFang TC','Noto Sans TC',sans-serif}
+    *{box-sizing:border-box}
+    body{margin:0;background:radial-gradient(ellipse at 80% -10%,#fff 0,transparent 40%),var(--paper);color:var(--ink);font:14px/1.55 var(--sans)}
+    main{max-width:1480px;margin:auto;padding:38px clamp(16px,4vw,56px) 64px}
+    header{display:flex;justify-content:space-between;align-items:end;gap:24px;border-bottom:1px solid var(--ink);padding-bottom:20px;margin-bottom:20px}
+    .eyebrow{font:10px var(--mono);letter-spacing:.08em;color:var(--rust)}
+    h1{font:normal clamp(30px,4vw,48px)/1.08 var(--serif);letter-spacing:-.03em;margin:6px 0 8px}
+    header p{margin:0;color:var(--soft);font-size:12px;max-width:760px}
+    .rules{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:0 0 18px}
+    .rules div{border-left:2px solid var(--green);background:#e9eee7;color:#43514a;font-size:11px;padding:9px 11px}
+    .rules b{display:block;font-size:12px;color:var(--ink)}
+    form{display:flex;flex-wrap:wrap;gap:14px 18px;align-items:end;padding:14px 16px;border:1px solid var(--rule);border-radius:4px;background:rgb(255 254 250/.85)}
+    label{display:grid;gap:4px;font-size:11px;color:var(--soft)}
+    input,select,button{font:13px var(--sans);padding:6px 8px;border:1px solid #c9c5ba;border-radius:3px;background:#fff;color:var(--ink)}
+    input[type=number]{width:96px}
+    input[type=text]{width:120px;font-family:var(--mono)}
+    .check{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ink)}
+    button{cursor:pointer;background:var(--ink);color:#fff;border-color:var(--ink);padding:7px 14px}
+    button.secondary{background:#fff;color:var(--ink)}
+    #status{font:11px var(--mono);color:var(--faint);margin-left:auto}
+    section{margin-top:28px}
+    .section-title{display:flex;align-items:baseline;gap:12px;margin-bottom:12px}
+    .section-title h2{font:normal 23px var(--serif);margin:0}
+    .section-title span{font:10px var(--mono);color:var(--faint)}
+    .cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+    .card{border:1px solid var(--rule);border-radius:4px;background:rgb(255 254 250/.85);padding:12px 13px}
+    .card header{display:flex;border:0;padding:0;margin:0 0 8px;align-items:baseline}
+    .card h3{margin:0;font-size:12px;font-weight:650}
+    .card .seed{font:10px var(--mono);color:var(--faint)}
+    .card svg{width:100%;height:auto;display:block;background:#f7f5ee}
+    .sheet{fill:var(--sheet);stroke:#d2cfc5;stroke-width:.6}
+    .margin{fill:none;stroke:#e6e2d7;stroke-width:.4;stroke-dasharray:2 2}
+    .route{fill:none;stroke:#2c302b;stroke-width:1.2;stroke-linecap:round;stroke-linejoin:round}
+    .route.poly{stroke-linecap:butt;stroke-linejoin:miter}
+    .dashed .route{stroke-dasharray:4 3;stroke-linecap:butt}
+    .start{fill:var(--rust)}
+    .start-label{font:8px var(--mono);fill:var(--rust)}
+    .cross{fill:none;stroke:var(--rust);stroke-width:.6}
+    .cross.loop{stroke:#3a6ea5}
+    .hide-cross .cross{display:none}
+    dl{display:grid;grid-template-columns:auto 1fr auto 1fr;gap:2px 8px;margin:8px 0 0;font-size:10.5px}
+    dt{color:var(--faint)}dd{margin:0;font-family:var(--mono);color:var(--ink)}
+    dd.bad{color:var(--rust);font-weight:700}
+    .legend{font-size:11px;color:var(--soft);margin:-4px 0 10px}
+    .legend i{display:inline-block;width:9px;height:9px;border-radius:50%;border:1.5px solid var(--rust);margin:0 4px -1px 10px}
+    .legend i.loop{border-color:#3a6ea5}
+    .foot{margin-top:26px;border-top:1px solid var(--rule);padding-top:12px;color:var(--faint);font-size:10.5px}
+    .actions{display:flex;gap:6px;margin-top:8px}
+    .actions button{font-size:11px;padding:3px 8px}
+    @media(max-width:1000px){.cards{grid-template-columns:repeat(2,minmax(0,1fr))}.rules{grid-template-columns:repeat(2,minmax(0,1fr))}}
+    @media(max-width:620px){.cards,.rules{grid-template-columns:1fr}header{display:block}}
+    @media print{form,.actions,#status{display:none}body{background:#fff}.card{break-inside:avoid}}
+  </style>
+</head>
+<body><main>
+  <header>
+    <div>
+      <div class="eyebrow">SAMPLE SHEET / v2 DIRECTION / 08 DEC 2026</div>
+      <h1>樣張：發散曲線與死板折線</h1>
+      <p>依手繪樣本做的原型。曲線由曲率函數積分生成，混合大掃弧、急彎、S 轉與水滴迴圈，交點包含迴圈自交和繞回舊路線的遠端交點。折線是正交城垛列，只有 u 與 2u 兩種段長，沒有交點。兩組線長相同、各自生成，不要求分佈一致。本頁不影響主工作台。</p>
+    </div>
+  </header>
+
+  <div class="rules">
+    <div><b>曲線＝擴散</b>多方向、大小圓弧並存、誇張轉角</div>
+    <div><b>折線＝死板</b>只有上下左右，轉角全為 90°，列內方向固定</div>
+    <div><b>交點</b>曲線依目標交點數，穿越角 ≥ 35°；折線 0 個</div>
+    <div><b>不求一致</b>兩組各自生成，只共用紙張、線長與最小線距</div>
+  </div>
+
+  <form id="controls" onsubmit="return false">
+    <label>紙張
+      <select id="paper">
+        <option value="B3-ISO" selected>B3 ISO 353×500</option>
+        <option value="A3">A3 297×420</option>
+        <option value="A4">A4 210×297</option>
+      </select>
+    </label>
+    <label>目標線長（兩組相同，mm）<input id="length" type="number" min="600" max="5000" step="100" value="1200"></label>
+    <label>曲線交點數<input id="crossings" type="number" min="0" max="60" step="1" value="12"></label>
+    <label>迴圈占交點比例（%）<input id="loop-share" type="number" min="0" max="100" step="5" value="45"></label>
+    <label>曲線鋪開程度
+      <select id="spread">
+        <option value="40" selected>緊密（接近手繪樣本）</option>
+        <option value="60">較攤開（生成較慢）</option>
+      </select>
+    </label>
+    <label>種子<input id="seed" type="text" value="20261208"></label>
+    <span class="check"><input id="auto-cross" type="checkbox" checked><label for="auto-cross" style="display:inline">交點數 = 線長 / 100</label></span>
+    <span class="check"><input id="show-cross" type="checkbox" checked><label for="show-cross" style="display:inline">標示交點</label></span>
+    <span class="check"><input id="dashed" type="checkbox"><label for="dashed" style="display:inline">虛線 4/3 mm</label></span>
+    <button id="generate" type="button">產生</button>
+    <button id="reroll" type="button" class="secondary">換一批</button>
+    <span id="status"></span>
+  </form>
+
+  <section>
+    <div class="section-title"><h2>一、曲線（發散）</h2><span>6 張・曲率積分・C2 平滑</span></div>
+    <p class="legend">交點標示：<i class="loop"></i>迴圈自交 <i></i>遠端交點（繞回舊路線）</p>
+    <div class="cards" id="curve-cards"></div>
+  </section>
+
+  <section>
+    <div class="section-title"><h2>二、折線（死板）</h2><span>6 張・正交城垛列・段長 u / 2u</span></div>
+    <div class="cards" id="poly-cards"></div>
+  </section>
+
+  <div class="foot">曲線會在依線長估算的範圍內折返（緊密約每 1 mm 線長 40 mm² 面積），位置與長寬比隨種子變化，所以 B3 上的 1,200 mm 曲線只占紙面一部分。線長或鋪開程度愈大，曲線愈攤開。「最小線距」指交點豁免區以外、沿線相距超過 15 mm 的兩點之間的最近距離，門檻 12 mm。曲線以 1 mm 步距積分取樣，正式整合時會轉成自然三次樣條／Bézier。九宮格只當資訊，不是條件。原型參數會依你和老師的回饋調整。</div>
+</main>
+
+<script id="generators">
+"use strict";
+const SAMPLE = (() => {
+  const PAPERS = {
+    "B3-ISO": { w: 353, h: 500, label: "B3 ISO" },
+    A3: { w: 297, h: 420, label: "A3" },
+    A4: { w: 210, h: 297, label: "A4" },
+  };
+  const MARGIN = 18;
+  const S = 12;          // minimum spacing, mm
+  const EXCL = 15;       // along-route exclusion for spacing checks, mm
+  const MIN_ANGLE = 35;  // minimum crossing angle, degrees
+  const ACCESS = 18;     // crossings stay this far from both route ends, mm
+  const DEG = Math.PI / 180;
+
+  function rngFrom(seed) {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function hashSeed(...parts) {
+    let h = 2166136261 >>> 0;
+    for (const part of parts) {
+      const text = String(part);
+      for (let i = 0; i < text.length; i += 1) { h ^= text.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+      h ^= 0x9e; h = Math.imul(h, 16777619) >>> 0;
+    }
+    return h >>> 0;
+  }
+  const between = (rng, a, b) => a + (b - a) * rng();
+  const pick = (rng, list) => list[Math.floor(rng() * list.length)];
+
+  function drawingArea(paperKey) {
+    const paper = PAPERS[paperKey];
+    return { x: MARGIN, y: MARGIN, w: paper.w - MARGIN * 2, h: paper.h - MARGIN * 2, paper };
+  }
+
+  // ---------------------------------------------------------------------
+  // Divergent curve: integrate a designed curvature profile κ(s).
+  // ---------------------------------------------------------------------
+  function makeCurve(config, seed) {
+    let best = null;
+    const started = Date.now();
+    for (let attempt = 0; attempt < 80; attempt += 1) {
+      if (attempt > 0 && Date.now() - started > (config.timeBudgetMs ?? 25000)) break;
+      const result = tryCurve(config, rngFrom(hashSeed(seed, "curve", attempt)));
+      result.attempt = attempt;
+      if (result.ok) { result.ms = Date.now() - started; return finishCurve(result, config); }
+      if (!best || result.progress > best.progress) best = result;
+    }
+    best.ms = Date.now() - started;
+    best.attempt = best.attempt ?? 0;
+    return finishCurve(best, config);
+  }
+
+  function tryCurve(config, rng) {
+    const { area: paperArea, length: L, crossings: C, loopShare } = config;
+    // Work inside a region sized to the route length so the curve folds back over
+    // itself like the hand-drawn sample. Its position and shape vary by seed.
+    const regionArea = L * (config.spread ?? 40);
+    const aspect = between(rng, 0.7, 1.5);
+    const regionW = Math.min(paperArea.w, Math.sqrt(regionArea * aspect));
+    const regionH = Math.min(paperArea.h, regionArea / regionW);
+    const area = {
+      x: paperArea.x + rng() * (paperArea.w - regionW),
+      y: paperArea.y + rng() * (paperArea.h - regionH),
+      w: regionW, h: regionH,
+    };
+    const inset = 2;
+    const minX = area.x + inset, maxX = area.x + area.w - inset;
+    const minY = area.y + inset, maxY = area.y + area.h - inset;
+    const xs = [], ys = [], ss = [], ks = [], ths = [];
+    const grid = new Map();
+    const cellKey = (x, y) => Math.floor(x / S) * 10007 + Math.floor(y / S);
+    const crossings = [];
+    let theta = between(rng, -25, 25) * DEG;
+    let kappa = (rng() < 0.5 ? -1 : 1) / between(rng, 130, 170);
+    let violations = [];
+    let pendingViolation = 0;
+    let primitiveStart = 0;
+    let failedCheck = false;
+
+    function insert(x, y, s, k, th) {
+      const index = xs.length;
+      xs.push(x); ys.push(y); ss.push(s); ks.push(k); ths.push(th);
+      const key = cellKey(x, y);
+      let cell = grid.get(key);
+      if (!cell) { cell = []; grid.set(key, cell); }
+      cell.push(index);
+      return index;
+    }
+    function rollback(state) {
+      for (let index = xs.length - 1; index >= state.n; index -= 1) {
+        const cell = grid.get(cellKey(xs[index], ys[index]));
+        cell.pop();
+        xs.pop(); ys.pop(); ss.pop(); ks.pop(); ths.pop();
+      }
+      crossings.length = state.crossings;
+      theta = state.theta;
+      kappa = state.kappa;
+    }
+    const snapshot = () => ({ n: xs.length, crossings: crossings.length, theta, kappa });
+    function forNeighbors(x, y, radiusCells, fn) {
+      const cx = Math.floor(x / S), cy = Math.floor(y / S);
+      for (let dx = -radiusCells; dx <= radiusCells; dx += 1) {
+        for (let dy = -radiusCells; dy <= radiusCells; dy += 1) {
+          const cell = grid.get((cx + dx) * 10007 + (cy + dy));
+          if (cell) for (const index of cell) fn(index);
+        }
+      }
+    }
+
+    // Check the newest point: crossings against older segments, spacing against older points.
+    function checkPoint(index) {
+      const ax = xs[index - 1], ay = ys[index - 1], bx = xs[index], by = ys[index];
+      forNeighbors(bx, by, 1, (m) => {
+        if (m <= index - 3 && m + 1 < index - 1) {
+          const cx = xs[m], cy = ys[m], dx = xs[m + 1], dy = ys[m + 1];
+          const hit = segmentIntersection(ax, ay, bx, by, cx, cy, dx, dy);
+          if (hit) {
+            const v1 = [bx - ax, by - ay], v2 = [dx - cx, dy - cy];
+            const cosine = Math.abs(v1[0] * v2[0] + v1[1] * v2[1]) / (Math.hypot(...v1) * Math.hypot(...v2) || 1);
+            const angle = Math.acos(Math.min(1, cosine)) / DEG;
+            const sOld = ss[m] + hit.u * (ss[m + 1] - ss[m]);
+            const sNew = ss[index - 1] + hit.t * (ss[index] - ss[index - 1]);
+            if (angle < MIN_ANGLE || sOld < ACCESS || crossings.length >= C) failedCheck = true;
+            crossings.push({ x: hit.x, y: hit.y, angle, sOld, sNew, kind: m >= primitiveStart ? "loop" : "remote" });
+          }
+        }
+        if (ss[index] - ss[m] > EXCL) {
+          const d = Math.hypot(xs[m] - bx, ys[m] - by);
+          if (d < S) violations.push([index, m]);
+        }
+      });
+      if (violations.length > 6000) failedCheck = true;
+      // A close pair can only be excused by a crossing within ~25 mm, so give up
+      // on the candidate once the route has moved 50 mm past an unexcused pair.
+      while (pendingViolation < violations.length) {
+        const [a, b] = violations[pendingViolation];
+        if (ss[index] - ss[a] < 50) break;
+        if (!exempt(a, b)) { failedCheck = true; break; }
+        pendingViolation += 1;
+      }
+    }
+
+    function exempt(a, b) {
+      for (const crossing of crossings) {
+        const radius = S / Math.sin(Math.max(MIN_ANGLE, crossing.angle) * DEG) + 2;
+        const da = Math.hypot(xs[a] - crossing.x, ys[a] - crossing.y);
+        const db = Math.hypot(xs[b] - crossing.x, ys[b] - crossing.y);
+        if (da > radius || db > radius) continue;
+        const reach = radius * 2;
+        const onBranches = (Math.abs(ss[a] - crossing.sNew) <= reach && Math.abs(ss[b] - crossing.sOld) <= reach)
+          || (Math.abs(ss[a] - crossing.sOld) <= reach && Math.abs(ss[b] - crossing.sNew) <= reach);
+        if (onBranches) return true;
+      }
+      return false;
+    }
+
+    // Integrate a list of curvature pieces from the current state.
+    function simulate(pieces) {
+      violations = [];
+      pendingViolation = 0;
+      failedCheck = false;
+      primitiveStart = Math.max(0, xs.length - 1);
+      const crossingBase = crossings.length;
+      let reachedEnd = false;
+      let turnAbs = 0;
+      outer:
+      for (const piece of pieces) {
+        const steps = Math.max(1, Math.round(piece.len));
+        const h = piece.len / steps;
+        const k0 = kappa;
+        for (let step = 0; step < steps; step += 1) {
+          const kMid = k0 + (piece.k1 - k0) * (step + 0.5) / steps;
+          let hh = h;
+          const s0 = ss[ss.length - 1];
+          if (s0 + hh >= L) { hh = L - s0; reachedEnd = true; }
+          const headingMid = theta + kMid * hh / 2;
+          theta += kMid * hh;
+          turnAbs += Math.abs(kMid * hh);
+          const x = xs[xs.length - 1] + hh * Math.cos(headingMid);
+          const y = ys[ys.length - 1] + hh * Math.sin(headingMid);
+          if (x < minX || x > maxX || y < minY || y > maxY) return { ok: false };
+          const index = insert(x, y, s0 + hh, kMid, theta);
+          checkPoint(index);
+          if (failedCheck) return { ok: false };
+          if (reachedEnd) { kappa = kMid; break outer; }
+        }
+        kappa = piece.k1;
+      }
+      const added = crossings.slice(crossingBase);
+      if (crossings.length > C) return { ok: false };
+      for (const crossing of added) {
+        if (crossing.angle < MIN_ANGLE || crossing.sOld < ACCESS) return { ok: false };
+        for (const other of crossings) {
+          if (other !== crossing && Math.hypot(other.x - crossing.x, other.y - crossing.y) < S) return { ok: false };
+        }
+      }
+      for (const [a, b] of violations) if (!exempt(a, b)) return { ok: false };
+      if (reachedEnd) {
+        if (crossings.length !== C) return { ok: false };
+        if (crossings.some((crossing) => L - crossing.sNew < ACCESS)) return { ok: false };
+      }
+      return { ok: true, reachedEnd, added: added.length, turnAbs };
+    }
+
+    // Curvature piece builders. Each piece ramps linearly from the current κ.
+    function build(type, sign) {
+      const pieces = [];
+      let k = kappa;
+      const ramp = (len, k1) => { pieces.push({ len, k1 }); const turn = (k + k1) / 2 * len; k = k1; return turn; };
+      const hold = (len) => { if (len > 0.5) pieces.push({ len, k1: k }); };
+      const soft = () => (rng() < 0.5 ? -1 : 1) / between(rng, 105, 170);
+      const arc = (sgn, radius, turnDeg, rampIn, rampOut, kEnd) => {
+        const target = sgn / radius;
+        const turnIn = (k + target) / 2 * rampIn;
+        const turnOut = (target + kEnd) / 2 * rampOut;
+        const plateau = (sgn * turnDeg * DEG - turnIn - turnOut) / target;
+        ramp(rampIn, target);
+        hold(Math.max(0, plateau));
+        ramp(rampOut, kEnd);
+      };
+      if (type === "sweep") arc(sign, between(rng, 35, 160), between(rng, 50, 190), between(rng, 12, 25), between(rng, 12, 25), soft());
+      // Long ramps make a teardrop loop whose two branches cross at 45–75°.
+      else if (type === "loop") arc(sign, between(rng, 7.5, 11), between(rng, 300, 350), between(rng, 22, 40), between(rng, 22, 40), soft());
+      else if (type === "hairpin") arc(sign, between(rng, 13, 24), between(rng, 150, 220), between(rng, 10, 18), between(rng, 10, 18), soft());
+      else if (type === "sturn") {
+        arc(sign, between(rng, 25, 60), between(rng, 90, 160), between(rng, 10, 18), between(rng, 12, 20), -sign / between(rng, 105, 170));
+        arc(-sign, between(rng, 25, 60), between(rng, 90, 160), between(rng, 10, 18), between(rng, 10, 18), soft());
+      } else if (type === "return") {
+        // Pure-pursuit arc through a point on an older part of the route, then
+        // glide on so the route crosses it. The arrival heading of a circular
+        // arc is 2·bearing − heading, which gives the crossing angle up front.
+        const n = xs.length, px = xs[n - 1], py = ys[n - 1], sNow = ss[n - 1];
+        let plan = null;
+        for (let tries = 0; tries < 40 && !plan; tries += 1) {
+          const m = Math.floor(rng() * n);
+          if (sNow - ss[m] < 100 || ss[m] < ACCESS + 10) continue;
+          const d = Math.hypot(xs[m] - px, ys[m] - py);
+          if (d < 35 || d > 220) continue;
+          const bearing = Math.atan2(ys[m] - py, xs[m] - px);
+          const alpha = Math.atan2(Math.sin(bearing - theta), Math.cos(bearing - theta));
+          if (Math.abs(alpha) < 8 * DEG || Math.abs(alpha) > 100 * DEG) continue;
+          const radius = d / (2 * Math.sin(Math.abs(alpha)));
+          if (radius < 20) continue;
+          const arrival = theta + 2 * alpha;
+          let crossingAngle = Math.abs(Math.atan2(Math.sin(arrival - ths[m]), Math.cos(arrival - ths[m])));
+          if (crossingAngle > Math.PI / 2) crossingAngle = Math.PI - crossingAngle;
+          if (crossingAngle < 50 * DEG) continue;
+          plan = { alpha, radius };
+        }
+        if (!plan) return build("sweep", sign);
+        const kArc = Math.sign(plan.alpha) / Math.min(plan.radius, 400);
+        const arcLength = plan.radius * 2 * Math.abs(plan.alpha);
+        const rampLength = Math.min(12, arcLength * 0.4);
+        ramp(rampLength, kArc);
+        hold(arcLength - rampLength);
+        ramp(between(rng, 10, 16), (rng() < 0.5 ? -1 : 1) / between(rng, 150, 210));
+        hold(between(rng, 20, 45));
+      } else {
+        ramp(between(rng, 8, 14), sign / between(rng, 140, 210));
+        hold(between(rng, 20, 70));
+      }
+      return pieces;
+    }
+
+    // Start near the left edge in the upper half, heading roughly right.
+    insert(area.x + between(rng, 6, 18), area.y + area.h * between(rng, 0.1, 0.45), 0, kappa, theta);
+    const lead = simulate([{ len: between(rng, 28, 42), k1: kappa }]);
+    if (!lead.ok) return { ok: false, progress: 0 };
+
+    const loopsWanted = Math.round(C * loopShare);
+    const remoteWanted = C - loopsWanted;
+    const stack = [];
+    let failures = 0;
+    let lastSign = Math.sign(kappa) || 1;
+    // Coarse visit counts steer the route toward paper it has not used yet.
+    const coarseColumns = 4, coarseRows = 6;
+    const coarseIndex = (x, y) => Math.min(coarseRows - 1, Math.max(0, Math.floor((y - area.y) / (area.h / coarseRows)))) * coarseColumns
+      + Math.min(coarseColumns - 1, Math.max(0, Math.floor((x - area.x) / (area.w / coarseColumns))));
+    const visitsAt = (fromIndex, toIndex) => {
+      const counts = new Array(coarseColumns * coarseRows).fill(0);
+      for (let i = fromIndex; i < toIndex; i += 1) counts[coarseIndex(xs[i], ys[i])] += 1;
+      return counts;
+    };
+    while (ss[ss.length - 1] < L - 1e-6) {
+      const s = ss[ss.length - 1];
+      const remaining = L - s;
+      const deficit = C - crossings.length;
+      const loops = crossings.filter((crossing) => crossing.kind === "loop").length;
+      const remotes = crossings.length - loops;
+      const loopsExpected = loopsWanted * Math.min(1, s / (L * 0.78));
+      const remotesExpected = remoteWanted * Math.min(1, s / (L * 0.78));
+      const weights = { sweep: 0.4, hairpin: 0.12, sturn: 0.14, glide: 0.08, loop: 0, return: 0 };
+      if (deficit > 0) {
+        weights.loop = loops < loopsExpected ? 0.3 : loops < loopsWanted ? 0.06 : 0.02;
+        weights.return = s > 150 && remotes < remoteWanted ? (remotes < remotesExpected ? 0.7 : 0.25) : 0.04;
+        if (s > L * 0.45 && remaining < deficit * 95 + 80) { weights.loop = 2.5; weights.return *= 0.3; }
+      }
+      const totalWeight = Object.values(weights).reduce((sum, w) => sum + w, 0);
+      const base = snapshot();
+      const visits = visitsAt(0, xs.length);
+      const maxVisits = Math.max(1, ...visits);
+      // Turning toward the paper center is preferred near an edge.
+      const px = xs[xs.length - 1], py = ys[ys.length - 1];
+      const edgeNow = Math.min(px - minX, maxX - px, py - minY, maxY - py);
+      const toCenter = [area.x + area.w / 2 - px, area.y + area.h / 2 - py];
+      const centerSign = Math.cos(theta) * toCenter[1] - Math.sin(theta) * toCenter[0] >= 0 ? 1 : -1;
+      const centerBias = edgeNow < 80 ? 0.85 - edgeNow / 200 : 0;
+      let best = null;
+      for (let candidate = 0; candidate < 14; candidate += 1) {
+        let roll = rng() * totalWeight;
+        let type = "sweep";
+        for (const [name, weight] of Object.entries(weights)) { roll -= weight; if (roll <= 0) { type = name; break; } }
+        const sign = rng() < centerBias ? centerSign : rng() < 0.55 ? lastSign : -lastSign;
+        const pieces = build(type, sign);
+        const result = simulate(pieces);
+        if (result.ok) {
+          const sEnd = ss[ss.length - 1];
+          const progress = Math.min(1, sEnd / (L * 0.78));
+          const loopsNow = crossings.filter((crossing) => crossing.kind === "loop").length;
+          const remotesNow = crossings.length - loopsNow;
+          let score = -Math.abs(crossings.length - C * progress) * 3 + rng() * 2.5;
+          score += Math.min(remotesNow - remotes, Math.max(0, remoteWanted - remotes)) * 3.5;
+          // Prefer ending with room ahead and in less-used parts of the paper.
+          const ex = xs[xs.length - 1], ey = ys[ys.length - 1];
+          const edge = Math.min(ex - minX, maxX - ex, ey - minY, maxY - ey);
+          let crowd = 0;
+          forNeighbors(ex, ey, 3, (m) => { if (sEnd - ss[m] > 45 && Math.hypot(xs[m] - ex, ys[m] - ey) < 36) crowd += 1; });
+          score += Math.min(edge, 50) / 12 - crowd * 0.04;
+          score += (1 - visits[coarseIndex(ex, ey)] / maxVisits) * 3;
+          if (type === "loop" && deficit > 0 && loopsNow <= Math.ceil(loopsExpected)) score += 1;
+          if (!best || score > best.score) best = { score, pieces, sign };
+        }
+        rollback(base);
+      }
+      if (!best) {
+        failures += 1;
+        if (failures > 30 || stack.length === 0) return { ok: false, progress: s / L };
+        // Backtrack one or two primitives (more near the end) and try again.
+        const depth = remaining < 250 ? 2 + (failures % 3) : failures % 4 === 0 ? 2 : 1;
+        let state = null;
+        for (let d = 0; d < depth && stack.length > 1; d += 1) state = stack.pop();
+        if (state) rollback(state);
+        continue;
+      }
+      stack.push(base);
+      const committed = simulate(best.pieces);
+      if (!committed.ok) return { ok: false, progress: s / L };
+      lastSign = best.sign;
+    }
+    return {
+      ok: crossings.length === C,
+      progress: 1,
+      points: xs.map((x, i) => [x, ys[i]]),
+      distances: ss.slice(),
+      curvatures: ks.slice(),
+      headings: ths.slice(),
+      crossings: crossings.slice(),
+    };
+  }
+
+  function finishCurve(result, config) {
+    if (!result.points) return { ok: false, attempt: result.attempt, ms: result.ms, metrics: null };
+    const { points, distances, curvatures, headings, crossings } = result;
+    const sectors = new Set(headings.map((th) => {
+      const normalized = ((th % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+      return Math.floor((normalized + Math.PI / 16) / (Math.PI / 8)) % 16;
+    }));
+    let run = 0, runSign = 0, maxSweep = 0, totalTurn = 0;
+    const radii = [];
+    curvatures.forEach((k, i) => {
+      const h = i === 0 ? 0 : distances[i] - distances[i - 1];
+      totalTurn += Math.abs(k * h);
+      const sign = Math.abs(k) < 1 / 400 ? runSign : Math.sign(k);
+      if (sign !== runSign) { run = 0; runSign = sign; }
+      run += Math.abs(k * h);
+      maxSweep = Math.max(maxSweep, run);
+      if (Math.abs(k) > 1 / 180) radii.push(1 / Math.abs(k));
+    });
+    const mean = radii.reduce((a, b) => a + b, 0) / (radii.length || 1);
+    const sd = Math.sqrt(radii.reduce((a, b) => a + (b - mean) ** 2, 0) / (radii.length || 1));
+    const minRadius = Math.min(...radii);
+    const spacing = measureSpacing(points, distances, crossings);
+    const area = config.area;
+    const cells = new Set(points.map(([x, y]) =>
+      Math.min(2, Math.floor((y - area.y) / (area.h / 3))) * 3 + Math.min(2, Math.floor((x - area.x) / (area.w / 3)))));
+    return {
+      ok: result.ok,
+      attempt: result.attempt,
+      ms: result.ms,
+      points,
+      crossings,
+      metrics: {
+        length: distances[distances.length - 1],
+        crossings: crossings.length,
+        loopCrossings: crossings.filter((c) => c.kind === "loop").length,
+        remoteCrossings: crossings.filter((c) => c.kind === "remote").length,
+        minAngle: crossings.length ? Math.min(...crossings.map((c) => c.angle)) : null,
+        sectors: sectors.size,
+        maxSweep: maxSweep / DEG,
+        turnPer100: totalTurn / DEG / (distances[distances.length - 1] / 100),
+        radiusCV: sd / mean,
+        minRadius,
+        minSpacing: spacing,
+        cells: cells.size,
+      },
+    };
+  }
+
+  // Minimum distance between route points more than EXCL apart along the route,
+  // ignoring the two branches near each crossing.
+  function measureSpacing(points, distances, crossings) {
+    const cell = 6;
+    const grid = new Map();
+    points.forEach(([x, y], i) => {
+      const key = Math.floor(x / cell) * 10007 + Math.floor(y / cell);
+      (grid.get(key) ?? grid.set(key, []).get(key)).push(i);
+    });
+    let minimum = Infinity;
+    points.forEach(([x, y], i) => {
+      const cx = Math.floor(x / cell), cy = Math.floor(y / cell);
+      for (let dx = -4; dx <= 4; dx += 1) for (let dy = -4; dy <= 4; dy += 1) {
+        const list = grid.get((cx + dx) * 10007 + (cy + dy));
+        if (!list) continue;
+        for (const j of list) {
+          if (distances[i] - distances[j] <= EXCL) continue;
+          const d = Math.hypot(points[j][0] - x, points[j][1] - y);
+          if (d >= minimum) continue;
+          const exempt = crossings.some((c) => {
+            const radius = S / Math.sin(Math.max(MIN_ANGLE, c.angle) * DEG) + 2;
+            const reach = radius * 2;
+            return Math.hypot(x - c.x, y - c.y) <= radius && Math.hypot(points[j][0] - c.x, points[j][1] - c.y) <= radius
+              && ((Math.abs(distances[i] - c.sNew) <= reach && Math.abs(distances[j] - c.sOld) <= reach)
+                || (Math.abs(distances[i] - c.sOld) <= reach && Math.abs(distances[j] - c.sNew) <= reach));
+          });
+          if (!exempt) minimum = d;
+        }
+      }
+    });
+    return minimum;
+  }
+
+  function segmentIntersection(ax, ay, bx, by, cx, cy, dx, dy) {
+    const rx = bx - ax, ry = by - ay, sx = dx - cx, sy = dy - cy;
+    const denominator = rx * sy - ry * sx;
+    if (Math.abs(denominator) < 1e-12) return null;
+    const qx = cx - ax, qy = cy - ay;
+    const t = (qx * sy - qy * sx) / denominator;
+    const u = (qx * ry - qy * rx) / denominator;
+    if (t < 0 || t > 1 || u < 0 || u > 1) return null;
+    return { x: ax + t * rx, y: ay + t * ry, t, u };
+  }
+
+  // ---------------------------------------------------------------------
+  // Rigid polyline: orthogonal crenellated rows, segment lengths u and 2u.
+  // ---------------------------------------------------------------------
+  function makePolyline(config, seed) {
+    const started = Date.now();
+    let last = null;
+    for (let attempt = 0; attempt < 600; attempt += 1) {
+      const result = tryPolyline(config, rngFrom(hashSeed(seed, "polyline", attempt)));
+      result.attempt = attempt;
+      if (result.ok) { result.ms = Date.now() - started; return result; }
+      last = result;
+    }
+    last.ms = Date.now() - started;
+    return last;
+  }
+
+  function tryPolyline(config, rng) {
+    const { area, length: L } = config;
+    const inset = 4;
+    const left = area.x + inset, right = area.x + area.w - inset;
+    const top = area.y + inset, bottom = area.y + area.h - inset;
+    const u = Math.round(between(rng, 13, 22));
+    // Teeth rise up to 2u above the row baseline and drop at most u below it,
+    // so a 4u row pitch always leaves at least u between neighboring rows.
+    const pitch = 4 * u;
+    const y0 = top + 2 * u;
+    const rowLimit = Math.floor((bottom - u - y0) / pitch) + 1;
+    if (rowLimit < 1) return { ok: false };
+    const xa = left + u;
+    const maxWidth = right - u - xa;
+    if (maxWidth < 6 * u) return { ok: false };
+    const options = [];
+    for (let rows = 1; rows <= rowLimit; rows += 1) {
+      const width = (L - (rows - 1) * 6 * u) / (1.8 * rows);
+      if (width >= 8 * u && width <= maxWidth) options.push({ rows, width });
+    }
+    const wide = options.filter((option) => option.width >= maxWidth * 0.5);
+    const plan = wide.length ? pick(rng, wide) : options.length ? options[0] : { rows: rowLimit, width: maxWidth };
+    const width = Math.min(maxWidth, plan.width * between(rng, 0.94, 1.08));
+    const xb = xa + width;
+
+    const points = [[left, y0]];
+    let x = left, level = 0, row = 0, dir = 1, length = 0;
+    const baseY = () => y0 + row * pitch;
+    const push = (nx, ny) => { length += Math.abs(nx - x) + Math.abs(ny - points[points.length - 1][1]); x = nx; points.push([nx, ny]); };
+    const levels = [-u, 0, 0];
+    // Square-wave teeth: leave the baseline by u (sometimes 2u upward), then return.
+    const vertical = () => {
+      if (level !== 0 && rng() < 0.75) level = 0;
+      else {
+        const choices = [-2 * u, -u, 0, u].filter((l) => l !== level && Math.abs(l - level) <= 2 * u);
+        const weights = choices.map((l) => (l === -2 * u ? 0.25 : l === 0 ? 0.6 : 1));
+        let roll = rng() * weights.reduce((a, b) => a + b, 0);
+        level = choices[choices.length - 1];
+        for (let i = 0; i < choices.length; i += 1) { roll -= weights[i]; if (roll <= 0) { level = choices[i]; break; } }
+      }
+      push(x, baseY() + level);
+    };
+    const inRow = (nx) => (dir > 0 ? nx <= xb + 1e-9 : nx >= xa - 1e-9);
+    // Lead-in: one module into the first row.
+    push(xa, y0);
+    let done = false;
+    let guard = 0;
+    while (!done && guard++ < 2000) {
+      // After a horizontal step: row end or a tooth edge.
+      const roomForTooth = inRow(x + dir * u);
+      if (!roomForTooth) {
+        // Turn to the next row with a narrow vertical zigzag column at the row end.
+        if (row + 1 >= rowLimit) return { ok: false };
+        const nextLevel = pick(rng, levels);
+        let drop = pitch + nextLevel - level;
+        const chunks = [];
+        while (drop > 0) { const c = drop >= 2 * u && rng() < 0.8 ? 2 * u : u; chunks.push(c); drop -= c; }
+        let side = dir;
+        const rowEndX = x;
+        let y = points[points.length - 1][1];
+        chunks.forEach((chunk, index) => {
+          y += chunk;
+          push(x, y);
+          if (index < chunks.length - 1) { push(x + side * u, y); side = -side; }
+        });
+        row += 1;
+        level = nextLevel;
+        dir = -dir;
+        const atOuter = Math.abs(x - rowEndX) > 1e-9;
+        const step = atOuter ? 2 * u : pick(rng, [u, 2 * u]);
+        if (L - length >= u && L - length <= 6 * u) { push(x + dir * (L - length), y); done = true; break; }
+        push(x + dir * step, y);
+        continue;
+      }
+      vertical();
+      const remaining = L - length;
+      if (remaining >= u && remaining <= 6 * u) {
+        const nx = x + dir * remaining;
+        if (nx < left - 1e-9 || nx > right + 1e-9) return { ok: false };
+        push(nx, points[points.length - 1][1]);
+        done = true;
+        break;
+      }
+      if (remaining < u) return { ok: false };
+      const steps = [u, 2 * u].filter((a) => inRow(x + dir * a));
+      push(x + dir * pick(rng, steps), points[points.length - 1][1]);
+    }
+    if (!done || Math.abs(length - L) > 1e-6) return { ok: false };
+    if (points.some(([px, py]) => px < left - 1e-9 || px > right + 1e-9 || py < top - 1e-9 || py > bottom + 1e-9)) return { ok: false };
+    const minimum = polylineMinimumSpacing(points);
+    if (minimum < S) return { ok: false };
+    const segments = points.slice(1).map((p, i) => Math.hypot(p[0] - points[i][0], p[1] - points[i][1]));
+    const kinds = [...new Set(segments.slice(1, -1).map((s) => Math.round(s * 100) / 100))].sort((a, b) => a - b);
+    const orthogonal = points.slice(1).every((p, i) => Math.abs(p[0] - points[i][0]) < 1e-9 || Math.abs(p[1] - points[i][1]) < 1e-9);
+    const rightAngles = points.slice(1, -1).every((p, i) => {
+      const a = [p[0] - points[i][0], p[1] - points[i][1]];
+      const b = [points[i + 2][0] - p[0], points[i + 2][1] - p[1]];
+      return Math.abs(a[0] * b[0] + a[1] * b[1]) < 1e-9;
+    });
+    const cells = new Set(points.map(([px, py]) =>
+      Math.min(2, Math.floor((py - area.y) / (area.h / 3))) * 3 + Math.min(2, Math.floor((px - area.x) / (area.w / 3)))));
+    return {
+      ok: true,
+      points,
+      metrics: {
+        length, u, rows: row + 1, segments: segments.length, kinds,
+        tail: segments[segments.length - 1], orthogonal, rightAngles,
+        minSpacing: minimum, crossings: 0, cells: cells.size,
+      },
+    };
+  }
+
+  function segmentDistance(a, b, c, d) {
+    if (segmentIntersection(a[0], a[1], b[0], b[1], c[0], c[1], d[0], d[1])) return 0;
+    const pointSegment = (p, s, e) => {
+      const vx = e[0] - s[0], vy = e[1] - s[1];
+      const t = Math.max(0, Math.min(1, ((p[0] - s[0]) * vx + (p[1] - s[1]) * vy) / (vx * vx + vy * vy || 1)));
+      return Math.hypot(p[0] - s[0] - t * vx, p[1] - s[1] - t * vy);
+    };
+    return Math.min(pointSegment(a, c, d), pointSegment(b, c, d), pointSegment(c, a, b), pointSegment(d, a, b));
+  }
+  function polylineMinimumSpacing(points) {
+    let minimum = Infinity;
+    for (let i = 0; i < points.length - 1; i += 1) {
+      for (let j = i + 2; j < points.length - 1; j += 1) {
+        minimum = Math.min(minimum, segmentDistance(points[i], points[i + 1], points[j], points[j + 1]));
+        if (minimum < S) return minimum;
+      }
+    }
+    return minimum;
+  }
+
+  return { PAPERS, MARGIN, S, drawingArea, makeCurve, makePolyline, hashSeed };
+})();
+if (typeof module !== "undefined") module.exports = SAMPLE;
+</script>
+
+<script>
+(() => {
+  if (typeof document === "undefined") return;
+  const $ = (id) => document.getElementById(id);
+  const NS = "http://www.w3.org/2000/svg";
+  const fmt = (value, digits = 0) => Number.isFinite(value) ? value.toFixed(digits) : "—";
+
+  function svgFor(area, points, crossings, poly) {
+    const { paper } = area;
+    const d = points.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(2)} ${y.toFixed(2)}`).join("");
+    const [sx, sy] = points[0];
+    const marks = (crossings ?? []).map((c) =>
+      `<circle class="cross ${c.kind}" cx="${c.x.toFixed(2)}" cy="${c.y.toFixed(2)}" r="4"/>`).join("");
+    return `<svg xmlns="${NS}" viewBox="0 0 ${paper.w} ${paper.h}" width="${paper.w}mm" height="${paper.h}mm">
+      <rect class="sheet" x="0" y="0" width="${paper.w}" height="${paper.h}"/>
+      <rect class="margin" x="${area.x}" y="${area.y}" width="${area.w}" height="${area.h}"/>
+      <path class="route${poly ? " poly" : ""}" d="${d}"/>
+      ${marks}
+      <circle class="start" cx="${sx}" cy="${sy}" r="2.2"/>
+      <text class="start-label" x="${sx}" y="${sy - 5}">start</text>
+    </svg>`;
+  }
+
+  function metric(label, value, bad = false) {
+    return `<dt>${label}</dt><dd class="${bad ? "bad" : ""}">${value}</dd>`;
+  }
+
+  function curveCard(index, seed, area, result, target) {
+    const m = result.metrics;
+    if (!m) return `<article class="card"><header><h3>曲線 ${index + 1}</h3></header><p>此種子未能在搜尋上限內生成，請換一批。</p></article>`;
+    const body = [
+      metric("實長", `${fmt(m.length, 1)} mm`),
+      metric("交點", `${m.crossings} / ${target}`, m.crossings !== target),
+      metric("迴圈／遠端", `${m.loopCrossings} / ${m.remoteCrossings}`),
+      metric("最小穿越角", `${fmt(m.minAngle, 0)}°`, m.minAngle !== null && m.minAngle < 35),
+      metric("方向扇區", `${m.sectors} / 16`, m.sectors < 14),
+      metric("最大連續轉角", `${fmt(m.maxSweep, 0)}°`),
+      metric("轉角 / 100 mm", `${fmt(m.turnPer100, 0)}°`),
+      metric("半徑變異係數", fmt(m.radiusCV, 2)),
+      metric("最小半徑", `${fmt(m.minRadius, 1)} mm`),
+      metric("最小線距", `${fmt(m.minSpacing, 1)} mm`, m.minSpacing < 12),
+      metric("走過區數", `${m.cells} / 9`),
+      metric("嘗試／耗時", `${result.attempt + 1} / ${result.ms} ms`),
+    ].join("");
+    return `<article class="card"><header><h3>曲線 ${index + 1}${result.ok ? "" : "（未完全符合）"}</h3><span class="seed">&nbsp;· ${seed}</span></header>
+      ${svgFor(area, result.points, result.crossings, false)}<dl>${body}</dl>
+      <div class="actions"><button type="button" class="secondary" data-download="curve-${seed}">下載 SVG</button></div></article>`;
+  }
+
+  function polyCard(index, seed, area, result) {
+    if (!result.ok) return `<article class="card"><header><h3>折線 ${index + 1}</h3></header><p>在最小線距 12 mm、模組 u ≥ 13 mm 的條件下，這張紙放不下這個線長的城垛列。請改用較大的紙張或縮短線長。</p></article>`;
+    const m = result.metrics;
+    const body = [
+      metric("實長", `${fmt(m.length, 1)} mm`),
+      metric("交點", "0"),
+      metric("模組 u", `${m.u} mm`),
+      metric("段長種類", m.kinds.map((k) => fmt(k, 0)).join(" / ") + " mm", m.kinds.length > 2),
+      metric("收尾段", `${fmt(m.tail, 1)} mm`),
+      metric("段數", m.segments),
+      metric("全部正交", m.orthogonal ? "是" : "否", !m.orthogonal),
+      metric("轉角皆 90°", m.rightAngles ? "是" : "否", !m.rightAngles),
+      metric("列數", m.rows),
+      metric("最小線距", `${fmt(m.minSpacing, 1)} mm`, m.minSpacing < 12),
+      metric("走過區數", `${m.cells} / 9`),
+      metric("嘗試／耗時", `${result.attempt + 1} / ${result.ms} ms`),
+    ].join("");
+    return `<article class="card"><header><h3>折線 ${index + 1}</h3><span class="seed">&nbsp;· ${seed}</span></header>
+      ${svgFor(area, result.points, [], true)}<dl>${body}</dl>
+      <div class="actions"><button type="button" class="secondary" data-download="polyline-${seed}">下載 SVG</button></div></article>`;
+  }
+
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 0));
+  let generation = 0;
+
+  async function generate() {
+    const run = ++generation;
+    const paperKey = $("paper").value;
+    const area = SAMPLE.drawingArea(paperKey);
+    const length = Math.max(600, Math.min(5000, Number($("length").value) || 1200));
+    if ($("auto-cross").checked) $("crossings").value = Math.round(length / 100);
+    const crossings = Math.max(0, Number($("crossings").value) || 0);
+    const loopShare = Math.max(0, Math.min(100, Number($("loop-share").value) || 0)) / 100;
+    const seed = $("seed").value.trim() || "1";
+    const spread = Number($("spread").value) || 40;
+    const config = { area, length, crossings, loopShare, spread };
+    const curveCards = $("curve-cards"), polyCards = $("poly-cards");
+    curveCards.innerHTML = ""; polyCards.innerHTML = "";
+    for (let i = 0; i < 6; i += 1) {
+      if (run !== generation) return;
+      $("status").textContent = `生成曲線 ${i + 1} / 6…`;
+      await pause();
+      const cardSeed = `${seed}-${i + 1}`;
+      const result = SAMPLE.makeCurve(config, cardSeed);
+      curveCards.insertAdjacentHTML("beforeend", curveCard(i, cardSeed, area, result, crossings));
+    }
+    for (let i = 0; i < 6; i += 1) {
+      if (run !== generation) return;
+      $("status").textContent = `生成折線 ${i + 1} / 6…`;
+      await pause();
+      const cardSeed = `${seed}-${i + 1}`;
+      const result = SAMPLE.makePolyline(config, cardSeed);
+      polyCards.insertAdjacentHTML("beforeend", polyCard(i, cardSeed, area, result));
+    }
+    $("status").textContent = `完成 · ${area.paper.label} · ${length} mm`;
+  }
+
+  function applyView() {
+    document.body.classList.toggle("hide-cross", !$("show-cross").checked);
+    document.body.classList.toggle("dashed", $("dashed").checked);
+  }
+
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-download]");
+    if (!button) return;
+    const svg = button.closest(".card").querySelector("svg").cloneNode(true);
+    const dashed = $("dashed").checked;
+    svg.insertAdjacentHTML("afterbegin", `<style>.sheet{fill:#fff;stroke:none}.margin,.cross{display:none}.route{fill:none;stroke:#222;stroke-width:1.2;${dashed ? "stroke-dasharray:4 3;" : ""}stroke-linejoin:round}.poly{stroke-linejoin:miter}.start{fill:#b94e37}.start-label{font:8px monospace;fill:#b94e37}</style>`);
+    const blob = new Blob([svg.outerHTML], { type: "image/svg+xml" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = `${button.dataset.download}.svg`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  });
+  $("generate").addEventListener("click", generate);
+  $("reroll").addEventListener("click", () => { $("seed").value = String(Math.floor(Math.random() * 1e8)); generate(); });
+  $("length").addEventListener("change", () => { if ($("auto-cross").checked) $("crossings").value = Math.round(Number($("length").value) / 100); });
+  $("crossings").addEventListener("input", () => { $("auto-cross").checked = false; });
+  $("show-cross").addEventListener("change", applyView);
+  $("dashed").addEventListener("change", applyView);
+  applyView();
+  generate();
+})();
+</script>
+</body>
+</html>
